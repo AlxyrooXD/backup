@@ -315,4 +315,3 @@ UserInputService.InputBegan:Connect(function(input, gp)
     end
 end)
 
-print("[R] ready. RightShift = invis, F = fly.")
