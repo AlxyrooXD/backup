@@ -1,208 +1,79 @@
--- Violence District ESP — final
--- survivor=hijau, killer=merah, unknown=abu-abu, round-gated, no GUI, no HP bar
-local Players = game:GetService("Players")
-local Workspace = game:GetService("Workspace")
-local RunService = game:GetService("RunService")
-local LP = Players.LocalPlayer
+-- VD ESP SURVIVOR & KILLER
+-- LocalScript
 
-local CFG = {
-    showSurvivor = true, showKiller = true, showUnknown = true,
-    showDistance = true, showName = true, showTracer = true, maxDist = 500,
-    colors = {
-        survivor = Color3.fromRGB(80, 220, 120),
-        killer   = Color3.fromRGB(255, 70, 70),
-        unknown  = Color3.fromRGB(180, 180, 180),
-        text     = Color3.fromRGB(255, 255, 255),
-    },
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+local SETTINGS = {
+    SurvivorColor = Color3.fromRGB(0, 255, 120),
+    KillerColor = Color3.fromRGB(255, 40, 55),
+    FillTransparency = 0.75,
+    OutlineTransparency = 0,
+    ShowNames = true
 }
 
-local function inRound()
-    local s = LP:GetAttribute("InRound") or LP:GetAttribute("IsPlaying")
-        or LP:GetAttribute("State") or LP:GetAttribute("GameState")
-    if s ~= nil then
-        if type(s) == "boolean" then return s end
-        local str = tostring(s):lower()
-        if str:find("lobby") or str:find("wait") or str:find("menu") then return false end
-        if str:find("round") or str:find("play") or str:find("game") or str:find("active") then return true end
+local function getRole(player)
+    return player:GetAttribute("Role")
+        or player:GetAttribute("role")
+end
+
+local function getRoleColor(player)
+    local role = getRole(player)
+
+    if role == "Survivor" then
+        return SETTINGS.SurvivorColor
+    elseif role == "Killer" then
+        return SETTINGS.KillerColor
     end
-    local char = LP.Character
-    if not char or not char.Parent then return false end
-    if Workspace:FindFirstChild("Lobby") and char:IsDescendantOf(Workspace.Lobby) then return false end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then return false end
-    return true
+
+    return nil
 end
 
-local function getRole(plr)
-    local char = plr.Character
-    if not char then return "unknown" end
-    local role = char:GetAttribute("Role") or char:GetAttribute("Team") or char:GetAttribute("TeamName")
-    if role then
-        local s = tostring(role):lower()
-        if s:find("kill") or s:find("hunter") or s:find("stalker") then return "killer"
-        elseif s:find("surv") or s:find("victim") or s:find("runner") then return "survivor" end
-    end
-    if char:FindFirstChild("Killer") or plr:GetAttribute("IsKiller") == true then return "killer" end
-    if char:FindFirstChild("Survivor") or plr:GetAttribute("IsSurvivor") == true then return "survivor" end
-    return "unknown"
-end
-
-local function roleColor(role)
-    if role == "killer" then return CFG.colors.killer end
-    if role == "survivor" then return CFG.colors.survivor end
-    return CFG.colors.unknown
-end
-
-local drawings = {}
-local conn
-
-local function createDrawings()
-    local d = {}
-    d.box = Drawing.new("Square")
-    d.box.Thickness = 1; d.box.Filled = false; d.box.Transparency = 1; d.box.Visible = false
-
-    d.name = Drawing.new("Text")
-    d.name.Size = 13; d.name.Center = true; d.name.Outline = true; d.name.Font = 2; d.name.Visible = false
-
-    d.dist = Drawing.new("Text")
-    d.dist.Size = 12; d.dist.Center = true; d.dist.Outline = true; d.dist.Font = 2; d.dist.Visible = false
-
-    d.tracer = Drawing.new("Line")
-    d.tracer.Thickness = 1; d.tracer.Transparency = 1; d.tracer.Visible = false
-    return d
-end
-
-local function hideAll()
-    for _, d in pairs(drawings) do
-        for _, v in pairs(d) do v.Visible = false end
+local function removeESP(character)
+    local old = character:FindFirstChild("VD_ESP")
+    if old then
+        old:Destroy()
     end
 end
 
-local function worldToScreen(pos)
-    local cam = Workspace.CurrentCamera
-    if not cam then return nil end
-    local s, on = cam:WorldToViewportPoint(pos)
-    return Vector2.new(s.X, s.Y), on, s.Z
-end
+local function applyESP(player)
+    if player == LocalPlayer then return end
 
-local function getHeadPos(char)
-    local h = char:FindFirstChild("Head")
-    if h then return h.Position end
-    local hrp = char:FindFirstChild("HumanoidRootPart")
-    return hrp and hrp.Position or nil
-end
+    local function update()
+        local character = player.Character
+        if not character then return end
 
-local function getRootPos(char)
-    local hrp = char:FindFirstChild("HumanoidRootPart")
-    return hrp and hrp.Position or nil
-end
+        removeESP(character)
 
-local function getHealth(plr)
-    local char = plr.Character
-    if not char then return 0, 100 end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum then return 0, 100 end
-    return hum.Health, hum.MaxHealth
-end
+        local color = getRoleColor(player)
+        if not color then return end
 
-local function cleanup()
-    if conn then conn:Disconnect(); conn = nil end
-    for plr, d in pairs(drawings) do
-        for _, v in pairs(d) do
-            if v and v.Remove then v:Remove() end
-        end
-        drawings[plr] = nil
-    end
-end
-
-conn = RunService.RenderStepped:Connect(function()
-    if not inRound() then hideAll(); return end
-
-    local cam = Workspace.CurrentCamera
-    if not cam then return end
-    local vp = cam.ViewportSize
-
-    for _, plr in Players:GetPlayers() do
-        if plr == LP then continue end
-
-        local d = drawings[plr]
-        if not d then d = createDrawings(); drawings[plr] = d end
-
-        local role = getRole(plr)
-        local char = plr.Character
-        local hp, maxHp = getHealth(plr)
-        local visible = char and hp > 0
-
-        if visible then
-            if role == "killer"   and not CFG.showKiller   then visible = false end
-            if role == "survivor" and not CFG.showSurvivor then visible = false end
-            if role == "unknown"  and not CFG.showUnknown  then visible = false end
-        end
-
-        if not visible then
-            for _, v in pairs(d) do v.Visible = false end
-            continue
-        end
-
-        local headPos = getHeadPos(char)
-        local rootPos = getRootPos(char)
-        if not headPos or not rootPos then
-            for _, v in pairs(d) do v.Visible = false end
-            continue
-        end
-
-        local dist = (rootPos - cam.CFrame.Position).Magnitude
-        if dist > CFG.maxDist then
-            for _, v in pairs(d) do v.Visible = false end
-            continue
-        end
-
-        local hs, hon = worldToScreen(headPos + Vector3.new(0, 0.5, 0))
-        local rs, ron = worldToScreen(rootPos - Vector3.new(0, 0.5, 0))
-        if not hon or not ron or not hs or not rs then
-            for _, v in pairs(d) do v.Visible = false end
-            continue
-        end
-
-        local h = math.abs(rs.Y - hs.Y)
-        local w = h * 0.55
-        local bx = hs.X - w / 2
-        local col = roleColor(role)
-
-        d.box.Visible = true; d.box.Color = col
-        d.box.Position = Vector2.new(bx, hs.Y); d.box.Size = Vector2.new(w, h)
-
-        if CFG.showName then
-            d.name.Visible = true; d.name.Color = CFG.colors.text
-            d.name.Position = Vector2.new(hs.X, hs.Y - 14)
-            d.name.Text = plr.DisplayName .. " [" .. (role:upper()) .. "]"
-        else d.name.Visible = false end
-
-        if CFG.showDistance then
-            d.dist.Visible = true; d.dist.Color = CFG.colors.text
-            d.dist.Position = Vector2.new(hs.X, rs.Y + 4)
-            d.dist.Text = string.format("%dm", math.floor(dist))
-        else d.dist.Visible = false end
-
-        if CFG.showTracer then
-            d.tracer.Visible = true; d.tracer.Color = col
-            d.tracer.From = Vector2.new(vp.X / 2, vp.Y)
-            d.tracer.To = Vector2.new(hs.X, hs.Y)
-        else d.tracer.Visible = false end
+        local highlight = Instance.new("Highlight")
+        highlight.Name = "VD_ESP"
+        highlight.Adornee = character
+        highlight.FillColor = color
+        highlight.OutlineColor = color
+        highlight.FillTransparency = SETTINGS.FillTransparency
+        highlight.OutlineTransparency = SETTINGS.OutlineTransparency
+        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        highlight.Parent = character
     end
 
-    for plr, d in pairs(drawings) do
-        if not plr.Parent then
-            for _, v in pairs(d) do if v and v.Remove then v:Remove() end end
-            drawings[plr] = nil
-        end
-    end
-end)
+    player.CharacterAdded:Connect(function()
+        task.wait(0.5)
+        update()
+    end)
 
-if getgenv then
-    local old = getgenv().__vd_esp_cleanup
-    if old then old() end
-    getgenv().__vd_esp_cleanup = cleanup
+    player:GetAttributeChangedSignal("Role"):Connect(update)
+    player:GetAttributeChangedSignal("role"):Connect(update)
+
+    update()
 end
 
-print("[VD-ESP] running (round-gated).")
+for _, player in ipairs(Players:GetPlayers()) do
+    applyESP(player)
+end
+
+Players.PlayerAdded:Connect(applyESP)
+
+print("[VD ESP] Survivor & Killer ESP Loaded")
