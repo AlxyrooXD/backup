@@ -1,18 +1,37 @@
 -- Violence District ESP — final
+-- survivor=hijau, killer=merah, unknown=abu-abu, round-gated, no GUI, no HP bar
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
 local LP = Players.LocalPlayer
 
 local CFG = {
-    showSurvivor = true, showKiller = true, showDistance = true,
-    showName = true, showTracer = true, maxDist = 500,
+    showSurvivor = true, showKiller = true, showUnknown = true,
+    showDistance = true, showName = true, showTracer = true, maxDist = 500,
     colors = {
         survivor = Color3.fromRGB(80, 220, 120),
         killer   = Color3.fromRGB(255, 70, 70),
+        unknown  = Color3.fromRGB(180, 180, 180),
         text     = Color3.fromRGB(255, 255, 255),
     },
 }
+
+local function inRound()
+    local s = LP:GetAttribute("InRound") or LP:GetAttribute("IsPlaying")
+        or LP:GetAttribute("State") or LP:GetAttribute("GameState")
+    if s ~= nil then
+        if type(s) == "boolean" then return s end
+        local str = tostring(s):lower()
+        if str:find("lobby") or str:find("wait") or str:find("menu") then return false end
+        if str:find("round") or str:find("play") or str:find("game") or str:find("active") then return true end
+    end
+    local char = LP.Character
+    if not char or not char.Parent then return false end
+    if Workspace:FindFirstChild("Lobby") and char:IsDescendantOf(Workspace.Lobby) then return false end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return false end
+    return true
+end
 
 local function getRole(plr)
     local char = plr.Character
@@ -26,6 +45,12 @@ local function getRole(plr)
     if char:FindFirstChild("Killer") or plr:GetAttribute("IsKiller") == true then return "killer" end
     if char:FindFirstChild("Survivor") or plr:GetAttribute("IsSurvivor") == true then return "survivor" end
     return "unknown"
+end
+
+local function roleColor(role)
+    if role == "killer" then return CFG.colors.killer end
+    if role == "survivor" then return CFG.colors.survivor end
+    return CFG.colors.unknown
 end
 
 local drawings = {}
@@ -45,6 +70,12 @@ local function createDrawings()
     d.tracer = Drawing.new("Line")
     d.tracer.Thickness = 1; d.tracer.Transparency = 1; d.tracer.Visible = false
     return d
+end
+
+local function hideAll()
+    for _, d in pairs(drawings) do
+        for _, v in pairs(d) do v.Visible = false end
+    end
 end
 
 local function worldToScreen(pos)
@@ -85,6 +116,8 @@ local function cleanup()
 end
 
 conn = RunService.RenderStepped:Connect(function()
+    if not inRound() then hideAll(); return end
+
     local cam = Workspace.CurrentCamera
     if not cam then return end
     local vp = cam.ViewportSize
@@ -99,9 +132,11 @@ conn = RunService.RenderStepped:Connect(function()
         local char = plr.Character
         local hp, maxHp = getHealth(plr)
         local visible = char and hp > 0
+
         if visible then
-            if role == "killer" and not CFG.showKiller then visible = false end
+            if role == "killer"   and not CFG.showKiller   then visible = false end
             if role == "survivor" and not CFG.showSurvivor then visible = false end
+            if role == "unknown"  and not CFG.showUnknown  then visible = false end
         end
 
         if not visible then
@@ -132,7 +167,7 @@ conn = RunService.RenderStepped:Connect(function()
         local h = math.abs(rs.Y - hs.Y)
         local w = h * 0.55
         local bx = hs.X - w / 2
-        local col = (role == "killer") and CFG.colors.killer or CFG.colors.survivor
+        local col = roleColor(role)
 
         d.box.Visible = true; d.box.Color = col
         d.box.Position = Vector2.new(bx, hs.Y); d.box.Size = Vector2.new(w, h)
@@ -170,4 +205,4 @@ if getgenv then
     getgenv().__vd_esp_cleanup = cleanup
 end
 
-print("[VD-ESP] running.")
+print("[VD-ESP] running (round-gated).")
