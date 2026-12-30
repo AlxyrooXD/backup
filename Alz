@@ -1,0 +1,278 @@
+-- Violence District — fly + invis + ghost. LocalScript / executor.
+-- fly & invis tombol terpisah, ghost = shortcut nyalain dua-duanya.
+-- Toggle manual fly/invis -> ghost auto-off biar state konsisten.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+
+local lp = Players.LocalPlayer
+
+local state = {
+    fly = false,
+    invisible = false,
+    ghost = false,
+    speed = 50,
+    menuOpen = true,
+}
+
+local function getChar() return lp.Character end
+
+-- ============ INVISIBLE ============
+local invisStore = {}
+
+local function hidePart(p)
+    if not p:IsA("BasePart") then return end
+    if invisStore[p] then return end
+    invisStore[p] = { Transparency = p.Transparency, CanCollide = p.CanCollide }
+    p.Transparency = 1
+    p.CanCollide = false
+    p.CanQuery = false
+    p.CanTouch = false
+end
+
+local function hideChar(char)
+    for _, d in ipairs(char:GetDescendants()) do hidePart(d) end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+        hum.HealthDisplayDistance = 0
+        hum.NameDisplayDistance = 0
+    end
+end
+
+local function restoreChar(char)
+    for p, old in pairs(invisStore) do
+        if p.Parent then
+            p.Transparency = old.Transparency
+            p.CanCollide = old.CanCollide
+            p.CanQuery = true
+            p.CanTouch = true
+        end
+    end
+    table.clear(invisStore)
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Viewer
+        hum.HealthDisplayDistance = 100
+        hum.NameDisplayDistance = 100
+    end
+end
+
+local invisConn
+local function startInvisible()
+    local char = getChar()
+    if not char then return end
+    hideChar(char)
+    invisConn = char.DescendantAdded:Connect(function(d)
+        if d:IsA("BasePart") then hidePart(d) end
+    end)
+end
+
+local function stopInvisible()
+    if invisConn then invisConn:Disconnect(); invisConn = nil end
+    local char = getChar()
+    if char then restoreChar(char) end
+end
+
+-- ============ FLY ============
+local flyConn
+local function startFly()
+    local char = getChar()
+    if not char then return end
+    local hrp = char:WaitForChild("HumanoidRootPart", 5)
+    local hum = char:WaitForChild("Humanoid", 5)
+    if not hrp or not hum then return end
+    hum.PlatformStand = true
+
+    local cam = workspace.CurrentCamera
+    local bv = Instance.new("BodyVelocity")
+    bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    bv.Velocity = Vector3.zero
+    bv.Parent = hrp
+
+    flyConn = RunService.RenderStepped:Connect(function()
+        if not hrp.Parent then return end
+        local dir = Vector3.zero
+        local cf = cam.CFrame
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir += cf.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir -= cf.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir -= cf.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += cf.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
+        bv.Velocity = dir.Magnitude > 0 and dir.Unit * state.speed or Vector3.zero
+    end)
+end
+
+local function stopFly()
+    if flyConn then flyConn:Disconnect(); flyConn = nil end
+    local char = getChar()
+    if char then
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hrp then
+            local bv = hrp:FindFirstChildOfClass("BodyVelocity")
+            if bv then bv:Destroy() end
+        end
+        if hum then hum.PlatformStand = false end
+    end
+end
+
+-- ============ MENU ============
+local flyBtn, invisBtn, ghostBtn
+
+local function refreshButtons()
+    if flyBtn then flyBtn.Text = "fly: " .. (state.fly and "on" or "off") end
+    if invisBtn then invisBtn.Text = "invisible: " .. (state.invisible and "on" or "off") end
+    if ghostBtn then ghostBtn.Text = "ghost: " .. (state.ghost and "on" or "off") end
+end
+
+local function buildMenu()
+    local old = CoreGui:FindFirstChild("VCMenu")
+    if old then old:Destroy() end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "VCMenu"
+    gui.ResetOnSpawn = false
+    gui.Parent = CoreGui
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 220, 0, 220)
+    frame.Position = UDim2.new(0, 40, 0, 40)
+    frame.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+    frame.BorderSizePixel = 0
+    frame.Parent = gui
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 28)
+    title.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+    title.BorderSizePixel = 0
+    title.Text = "violence district"
+    title.TextColor3 = Color3.fromRGB(230, 230, 230)
+    title.Font = Enum.Font.Code
+    title.TextSize = 14
+    title.Parent = frame
+
+    local function makeBtn(y, text, cb)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, -20, 0, 28)
+        b.Position = UDim2.new(0, 10, 0, y)
+        b.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+        b.BorderSizePixel = 0
+        b.Text = text
+        b.TextColor3 = Color3.fromRGB(230, 230, 230)
+        b.Font = Enum.Font.Code
+        b.TextSize = 13
+        b.Parent = frame
+        b.MouseButton1Click:Connect(cb)
+        return b
+    end
+
+    flyBtn = makeBtn(38, "fly: off", function()
+        state.ghost = false
+        state.fly = not state.fly
+        if state.fly then startFly() else stopFly() end
+        refreshButtons()
+    end)
+
+    invisBtn = makeBtn(72, "invisible: off", function()
+        state.ghost = false
+        state.invisible = not state.invisible
+        if state.invisible then startInvisible() else stopInvisible() end
+        refreshButtons()
+    end)
+
+    ghostBtn = makeBtn(106, "ghost: off", function()
+        state.ghost = not state.ghost
+        if state.ghost then
+            state.fly = true
+            state.invisible = true
+            startInvisible()
+            startFly()
+        else
+            state.fly = false
+            state.invisible = false
+            stopFly()
+            stopInvisible()
+        end
+        refreshButtons()
+    end)
+
+    local speedLabel = Instance.new("TextLabel")
+    speedLabel.Size = UDim2.new(0, 80, 0, 20)
+    speedLabel.Position = UDim2.new(0, 10, 0, 146)
+    speedLabel.BackgroundTransparency = 1
+    speedLabel.Text = "speed: " .. state.speed
+    speedLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+    speedLabel.Font = Enum.Font.Code
+    speedLabel.TextSize = 12
+    speedLabel.TextXAlignment = Enum.TextXAlignment.Left
+    speedLabel.Parent = frame
+
+    local speedBox = Instance.new("TextBox")
+    speedBox.Size = UDim2.new(0, 60, 0, 22)
+    speedBox.Position = UDim2.new(1, -70, 0, 144)
+    speedBox.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+    speedBox.BorderSizePixel = 0
+    speedBox.Text = tostring(state.speed)
+    speedBox.TextColor3 = Color3.fromRGB(230, 230, 230)
+    speedBox.Font = Enum.Font.Code
+    speedBox.TextSize = 12
+    speedBox.Parent = frame
+
+    speedBox.FocusLost:Connect(function()
+        local n = tonumber(speedBox.Text)
+        if n and n > 0 and n < 500 then
+            state.speed = n
+            speedLabel.Text = "speed: " .. n
+        else
+            speedBox.Text = tostring(state.speed)
+        end
+    end)
+
+    local dragging, dragStart, startPos
+    title.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
+                                       startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+
+    refreshButtons()
+end
+
+buildMenu()
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        state.menuOpen = not state.menuOpen
+        local gui = CoreGui:FindFirstChild("VCMenu")
+        if gui then
+            local frame = gui:FindFirstChild("Frame")
+            if frame then frame.Visible = state.menuOpen end
+        end
+    end
+end)
+
+lp.CharacterAdded:Connect(function()
+    stopFly()
+    stopInvisible()
+    state.fly = false
+    state.invisible = false
+    state.ghost = false
+    refreshButtons()
+end)
