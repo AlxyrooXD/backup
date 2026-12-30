@@ -1,79 +1,56 @@
--- VD ESP SURVIVOR & KILLER
--- LocalScript
-
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
 local LocalPlayer = Players.LocalPlayer
 
-local SETTINGS = {
-    SurvivorColor = Color3.fromRGB(0, 255, 120),
-    KillerColor = Color3.fromRGB(255, 40, 55),
-    FillTransparency = 0.75,
-    OutlineTransparency = 0,
-    ShowNames = true
+local COLORS = {
+    Survivor = Color3.fromRGB(0, 255, 100),
+    Killer = Color3.fromRGB(255, 50, 50)
 }
 
 local function getRole(player)
-    return player:GetAttribute("Role")
-        or player:GetAttribute("role")
-end
+    local role = player:GetAttribute("Role")
 
-local function getRoleColor(player)
-    local role = getRole(player)
-
-    if role == "Survivor" then
-        return SETTINGS.SurvivorColor
-    elseif role == "Killer" then
-        return SETTINGS.KillerColor
+    if role == "Survivor" or role == "Killer" then
+        return role
     end
 
     return nil
 end
 
-local function removeESP(character)
-    local old = character:FindFirstChild("VD_ESP")
-    if old then
-        old:Destroy()
-    end
-end
-
-local function applyESP(player)
+local function createESP(player)
     if player == LocalPlayer then return end
 
     local function update()
         local character = player.Character
         if not character then return end
 
-        removeESP(character)
+        local role = getRole(player)
+        if not role then return end
 
-        local color = getRoleColor(player)
-        if not color then return end
+        local highlight = character:FindFirstChild("RoleHighlight")
 
-        local highlight = Instance.new("Highlight")
-        highlight.Name = "VD_ESP"
-        highlight.Adornee = character
-        highlight.FillColor = color
-        highlight.OutlineColor = color
-        highlight.FillTransparency = SETTINGS.FillTransparency
-        highlight.OutlineTransparency = SETTINGS.OutlineTransparency
-        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        highlight.Parent = character
+        if not highlight then
+            highlight = Instance.new("Highlight")
+            highlight.Name = "RoleHighlight"
+            highlight.Parent = character
+        end
+
+        highlight.FillColor = COLORS[role]
+        highlight.OutlineColor = COLORS[role]
+        highlight.Enabled = true
     end
 
     player.CharacterAdded:Connect(function()
-        task.wait(0.5)
+        task.wait(1)
         update()
     end)
-
-    player:GetAttributeChangedSignal("Role"):Connect(update)
-    player:GetAttributeChangedSignal("role"):Connect(update)
 
     update()
 end
 
 for _, player in ipairs(Players:GetPlayers()) do
-    applyESP(player)
+    createESP(player)
 end
 
-Players.PlayerAdded:Connect(applyESP)
-
-print("[VD ESP] Survivor & Killer ESP Loaded")
+Players.PlayerAdded:Connect(createESP)
