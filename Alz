@@ -1,0 +1,783 @@
+-- AlzHub UI — LocalScript (StarterPlayerScripts)
+-- logo asset id: 91854897550847
+-- hotkey: RightShift toggle GUI
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local LOGO_ID = "rbxassetid://91854897550847"
+local COLOR = {
+	Bg        = Color3.fromRGB(18, 18, 20),
+	Panel     = Color3.fromRGB(24, 24, 27),
+	Card      = Color3.fromRGB(30, 30, 34),
+	Stroke    = Color3.fromRGB(48, 48, 54),
+	Text      = Color3.fromRGB(235, 235, 240),
+	TextDim   = Color3.fromRGB(140, 140, 148),
+	Accent    = Color3.fromRGB(145, 85, 255),
+	AccentDim = Color3.fromRGB(100, 60, 200),
+	Green     = Color3.fromRGB(80, 220, 120),
+	ToggleOff = Color3.fromRGB(60, 60, 68),
+}
+
+local function corner(parent, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r or 8)
+	c.Parent = parent
+	return c
+end
+
+local function stroke(parent, c, t)
+	local s = Instance.new("UIStroke")
+	s.Color = c or COLOR.Stroke
+	s.Thickness = t or 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+-- ============ ROOT ============
+local gui = Instance.new("ScreenGui")
+gui.Name = "AlzHub"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = playerGui
+
+local root = Instance.new("Frame")
+root.Name = "Root"
+root.Size = UDim2.new(0, 760, 0, 460)
+root.Position = UDim2.new(0.5, -380, 0.5, -230)
+root.BackgroundColor3 = COLOR.Bg
+root.BorderSizePixel = 0
+root.Active = true
+root.Draggable = true
+root.Parent = gui
+corner(root, 14)
+stroke(root, COLOR.Stroke, 1)
+
+-- ============ OUTER LOGO (independen, draggable) ============
+local outerLogo = Instance.new("Frame")
+outerLogo.Name = "OuterLogo"
+outerLogo.Size = UDim2.new(0, 56, 0, 56)
+outerLogo.Position = UDim2.new(0.5, -452, 0.5, 30)
+outerLogo.BackgroundColor3 = COLOR.Bg
+outerLogo.BorderSizePixel = 0
+outerLogo.Active = true
+outerLogo.Parent = gui
+corner(outerLogo, 28)
+stroke(outerLogo, COLOR.Stroke, 1)
+
+local outerLogoImg = Instance.new("ImageLabel")
+outerLogoImg.Size = UDim2.new(1, -16, 1, -16)
+outerLogoImg.Position = UDim2.new(0, 8, 0, 8)
+outerLogoImg.BackgroundTransparency = 1
+outerLogoImg.Image = LOGO_ID
+outerLogoImg.ScaleType = Enum.ScaleType.Fit
+outerLogoImg.Parent = outerLogo
+
+local outerDragStart, outerDragOrigin
+outerLogo.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		outerDragStart = input.Position
+		outerDragOrigin = outerLogo.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				outerDragStart = nil
+				outerDragOrigin = nil
+			end
+		end)
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if outerDragStart and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - outerDragStart
+		local vp = workspace.CurrentCamera.ViewportSize
+		local newX = math.clamp(outerDragOrigin.X.Offset + delta.X, 0, vp.X - outerLogo.Size.X.Offset)
+		local newY = math.clamp(outerDragOrigin.Y.Offset + delta.Y, 0, vp.Y - outerLogo.Size.Y.Offset)
+		outerLogo.Position = UDim2.new(outerDragOrigin.X.Scale, newX, outerDragOrigin.Y.Scale, newY)
+	end
+end)
+
+-- ============ SIDEBAR ============
+local sidebar = Instance.new("Frame")
+sidebar.Name = "Sidebar"
+sidebar.Size = UDim2.new(0, 200, 1, 0)
+sidebar.BackgroundColor3 = COLOR.Bg
+sidebar.BorderSizePixel = 0
+sidebar.Parent = root
+corner(sidebar, 14)
+
+local sideLine = Instance.new("Frame")
+sideLine.Size = UDim2.new(0, 1, 1, -24)
+sideLine.Position = UDim2.new(1, -1, 0, 12)
+sideLine.BackgroundColor3 = COLOR.Stroke
+sideLine.BorderSizePixel = 0
+sideLine.Parent = sidebar
+
+local brand = Instance.new("Frame")
+brand.Size = UDim2.new(1, -24, 0, 56)
+brand.Position = UDim2.new(0, 12, 0, 14)
+brand.BackgroundTransparency = 1
+brand.Parent = sidebar
+
+local brandLogoWrap = Instance.new("Frame")
+brandLogoWrap.Size = UDim2.new(0, 42, 0, 42)
+brandLogoWrap.Position = UDim2.new(0, 0, 0, 7)
+brandLogoWrap.BackgroundColor3 = COLOR.Panel
+brandLogoWrap.BorderSizePixel = 0
+brandLogoWrap.Parent = brand
+corner(brandLogoWrap, 10)
+stroke(brandLogoWrap, COLOR.Stroke, 1)
+
+local brandLogo = Instance.new("ImageLabel")
+brandLogo.Size = UDim2.new(1, -8, 1, -8)
+brandLogo.Position = UDim2.new(0, 4, 0, 4)
+brandLogo.BackgroundTransparency = 1
+brandLogo.Image = LOGO_ID
+brandLogo.ScaleType = Enum.ScaleType.Fit
+brandLogo.Parent = brandLogoWrap
+
+local brandName = Instance.new("TextLabel")
+brandName.Size = UDim2.new(1, -52, 0, 42)
+brandName.Position = UDim2.new(0, 52, 0, 7)
+brandName.BackgroundTransparency = 1
+brandName.Text = "AlzHub"
+brandName.Font = Enum.Font.GothamBold
+brandName.TextSize = 20
+brandName.TextColor3 = COLOR.Text
+brandName.TextXAlignment = Enum.TextXAlignment.Left
+brandName.Parent = brand
+
+local search = Instance.new("Frame")
+search.Size = UDim2.new(1, -24, 0, 36)
+search.Position = UDim2.new(0, 12, 0, 82)
+search.BackgroundColor3 = COLOR.Panel
+search.BorderSizePixel = 0
+search.Parent = sidebar
+corner(search, 8)
+stroke(search, COLOR.Stroke, 1)
+
+local searchIcon = Instance.new("TextLabel")
+searchIcon.Size = UDim2.new(0, 28, 1, 0)
+searchIcon.Position = UDim2.new(0, 4, 0, 0)
+searchIcon.BackgroundTransparency = 1
+searchIcon.Text = "⌕"
+searchIcon.TextSize = 16
+searchIcon.TextColor3 = COLOR.TextDim
+searchIcon.Parent = search
+
+local searchBox = Instance.new("TextBox")
+searchBox.Size = UDim2.new(1, -36, 1, 0)
+searchBox.Position = UDim2.new(0, 32, 0, 0)
+searchBox.BackgroundTransparency = 1
+searchBox.Text = ""
+searchBox.PlaceholderText = "Search"
+searchBox.PlaceholderColor3 = COLOR.TextDim
+searchBox.TextColor3 = COLOR.Text
+searchBox.Font = Enum.Font.Gotham
+searchBox.TextSize = 13
+searchBox.TextXAlignment = Enum.TextXAlignment.Left
+searchBox.Parent = search
+
+local navItems = {
+	{ name = "Info",       icon = "ⓘ" },
+	{ name = "Exclusive",  icon = "⌂" },
+	{ name = "Survivor",   icon = "☺" },
+	{ name = "Killer",     icon = "⚔" },
+	{ name = "ESP",        icon = "◎" },
+	{ name = "Match Info", icon = "▤" },
+	{ name = "Config",     icon = "⚙" },
+}
+
+local navHolder = Instance.new("Frame")
+navHolder.Size = UDim2.new(1, -24, 0, 268)
+navHolder.Position = UDim2.new(0, 12, 0, 128)
+navHolder.BackgroundTransparency = 1
+navHolder.Parent = sidebar
+
+local navLayout = Instance.new("UIListLayout")
+navLayout.Padding = UDim.new(0, 4)
+navLayout.SortOrder = Enum.SortOrder.LayoutOrder
+navLayout.Parent = navHolder
+
+local activeTab = "Info"
+local navButtons = {}
+local pageHolder
+
+local function selectTab(name)
+	activeTab = name
+	for n, btn in pairs(navButtons) do
+		local sel = (n == name)
+		btn.BackgroundTransparency = sel and 0 or 1
+		btn.BackgroundColor3 = COLOR.Panel
+		btn.Bar.Visible = sel
+		btn.Label.TextColor3 = sel and COLOR.Text or COLOR.TextDim
+	end
+	if pageHolder then
+		for _, p in ipairs(pageHolder:GetChildren()) do
+			if p:IsA("Frame") and p.Name:sub(1, 5) == "Page_" then
+				p.Visible = (p.Name == "Page_" .. name)
+			end
+		end
+	end
+end
+
+for i, item in ipairs(navItems) do
+	local btn = Instance.new("TextButton")
+	btn.Name = item.name
+	btn.Size = UDim2.new(1, 0, 0, 34)
+	btn.BackgroundColor3 = COLOR.Panel
+	btn.BackgroundTransparency = 1
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.Text = ""
+	btn.LayoutOrder = i
+	btn.Parent = navHolder
+	corner(btn, 8)
+
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.new(0, 3, 0, 18)
+	bar.Position = UDim2.new(0, 0, 0.5, -9)
+	bar.BackgroundColor3 = COLOR.Text
+	bar.BorderSizePixel = 0
+	bar.Visible = false
+	bar.Parent = btn
+	corner(bar, 2)
+
+	local iconLbl = Instance.new("TextLabel")
+	iconLbl.Size = UDim2.new(0, 28, 1, 0)
+	iconLbl.Position = UDim2.new(0, 10, 0, 0)
+	iconLbl.BackgroundTransparency = 1
+	iconLbl.Text = item.icon
+	iconLbl.TextSize = 16
+	iconLbl.TextColor3 = COLOR.TextDim
+	iconLbl.Parent = btn
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -48, 1, 0)
+	label.Position = UDim2.new(0, 40, 0, 0)
+	label.BackgroundTransparency = 1
+	label.Text = item.name
+	label.Font = Enum.Font.GothamMedium
+	label.TextSize = 13
+	label.TextColor3 = COLOR.TextDim
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Parent = btn
+
+	btn.Bar = bar
+	btn.Label = label
+	btn.Icon = iconLbl
+
+	btn.MouseEnter:Connect(function()
+		if activeTab ~= item.name then label.TextColor3 = COLOR.Text end
+	end)
+	btn.MouseLeave:Connect(function()
+		if activeTab ~= item.name then label.TextColor3 = COLOR.TextDim end
+	end)
+	btn.MouseButton1Click:Connect(function()
+		selectTab(item.name)
+	end)
+
+	navButtons[item.name] = btn
+end
+
+local sep = Instance.new("Frame")
+sep.Size = UDim2.new(1, -24, 0, 1)
+sep.Position = UDim2.new(0, 12, 1, -80)
+sep.BackgroundColor3 = COLOR.Stroke
+sep.BorderSizePixel = 0
+sep.Parent = sidebar
+
+local userRow = Instance.new("Frame")
+userRow.Size = UDim2.new(1, -24, 0, 56)
+userRow.Position = UDim2.new(0, 12, 1, -70)
+userRow.BackgroundTransparency = 1
+userRow.Parent = sidebar
+
+local avatar = Instance.new("ImageLabel")
+avatar.Size = UDim2.new(0, 40, 0, 40)
+avatar.Position = UDim2.new(0, 0, 0, 8)
+avatar.BackgroundColor3 = COLOR.Panel
+avatar.BorderSizePixel = 0
+avatar.Image = "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150"
+avatar.Parent = userRow
+corner(avatar, 20)
+
+local userName = Instance.new("TextLabel")
+userName.Size = UDim2.new(1, -50, 0, 18)
+userName.Position = UDim2.new(0, 50, 0, 10)
+userName.BackgroundTransparency = 1
+userName.Text = player.DisplayName
+userName.Font = Enum.Font.GothamBold
+userName.TextSize = 13
+userName.TextColor3 = COLOR.Text
+userName.TextXAlignment = Enum.TextXAlignment.Left
+userName.Parent = userRow
+
+local userTag = Instance.new("TextLabel")
+userTag.Size = UDim2.new(1, -50, 0, 16)
+userTag.Position = UDim2.new(0, 50, 0, 28)
+userTag.BackgroundTransparency = 1
+userTag.Text = "AlzHub User"
+userTag.Font = Enum.Font.Gotham
+userTag.TextSize = 11
+userTag.TextColor3 = COLOR.TextDim
+userTag.TextXAlignment = Enum.TextXAlignment.Left
+userTag.Parent = userRow
+
+-- ============ TOP BAR ============
+local topbar = Instance.new("Frame")
+topbar.Name = "Topbar"
+topbar.Size = UDim2.new(1, -200, 0, 48)
+topbar.Position = UDim2.new(0, 200, 0, 0)
+topbar.BackgroundColor3 = COLOR.Bg
+topbar.BorderSizePixel = 0
+topbar.Parent = root
+
+local topLine = Instance.new("Frame")
+topLine.Size = UDim2.new(1, -24, 0, 1)
+topLine.Position = UDim2.new(0, 12, 1, -1)
+topLine.BackgroundColor3 = COLOR.Stroke
+topLine.BorderSizePixel = 0
+topLine.Parent = topbar
+
+local pageTitle = Instance.new("TextLabel")
+pageTitle.Size = UDim2.new(0, 200, 1, 0)
+pageTitle.Position = UDim2.new(0, 18, 0, 0)
+pageTitle.BackgroundTransparency = 1
+pageTitle.Text = "Info"
+pageTitle.Font = Enum.Font.GothamBold
+pageTitle.TextSize = 18
+pageTitle.TextColor3 = COLOR.Text
+pageTitle.TextXAlignment = Enum.TextXAlignment.Left
+pageTitle.Parent = topbar
+
+local function makeWinBtn(parent, xOffset, symbol, onClick)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0, 34, 0, 30)
+	b.Position = UDim2.new(1, xOffset, 0.5, -15)
+	b.BackgroundColor3 = COLOR.Panel
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = false
+	b.Text = symbol
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 14
+	b.TextColor3 = COLOR.Text
+	b.Parent = parent
+	corner(b, 8)
+	stroke(b, COLOR.Stroke, 1)
+	b.MouseEnter:Connect(function() b.BackgroundColor3 = COLOR.Card end)
+	b.MouseLeave:Connect(function() b.BackgroundColor3 = COLOR.Panel end)
+	b.MouseButton1Click:Connect(onClick or function() end)
+	return b
+end
+
+makeWinBtn(topbar, -112, "🔒", function()
+	print("[AlzHub] lock toggle")
+end)
+makeWinBtn(topbar, -74, "–", function()
+	root.Visible = false
+end)
+makeWinBtn(topbar, -36, "✕", function()
+	gui:Destroy()
+end)
+
+-- ============ CONTENT PAGES ============
+pageHolder = Instance.new("Frame")
+pageHolder.Name = "Pages"
+pageHolder.Size = UDim2.new(1, -224, 1, -64)
+pageHolder.Position = UDim2.new(0, 212, 0, 56)
+pageHolder.BackgroundTransparency = 1
+pageHolder.ClipsDescendants = true
+pageHolder.Parent = root
+
+local function makePage(name)
+	local p = Instance.new("Frame")
+	p.Name = "Page_" .. name
+	p.Size = UDim2.new(1, 0, 1, 0)
+	p.BackgroundTransparency = 1
+	p.Visible = false
+	p.Parent = pageHolder
+	return p
+end
+
+local function makeCard(parent, size, pos)
+	local c = Instance.new("Frame")
+	c.Size = size
+	c.Position = pos
+	c.BackgroundColor3 = COLOR.Panel
+	c.BorderSizePixel = 0
+	c.Parent = parent
+	corner(c, 10)
+	stroke(c, COLOR.Stroke, 1)
+	return c
+end
+
+local function cardHeader(card, text, icon)
+	local h = Instance.new("Frame")
+	h.Size = UDim2.new(1, -24, 0, 32)
+	h.Position = UDim2.new(0, 12, 0, 6)
+	h.BackgroundTransparency = 1
+	h.Parent = card
+
+	local ico = Instance.new("TextLabel")
+	ico.Size = UDim2.new(0, 20, 1, 0)
+	ico.BackgroundTransparency = 1
+	ico.Text = icon or ""
+	ico.TextSize = 14
+	ico.TextColor3 = COLOR.Text
+	ico.Parent = h
+
+	local t = Instance.new("TextLabel")
+	t.Size = UDim2.new(1, -24, 1, 0)
+	t.Position = UDim2.new(0, 22, 0, 0)
+	t.BackgroundTransparency = 1
+	t.Text = text
+	t.Font = Enum.Font.GothamBold
+	t.TextSize = 14
+	t.TextColor3 = COLOR.Text
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	t.Parent = h
+	return h
+end
+
+-- ---- PAGE: INFO ----
+local pageInfo = makePage("Info")
+
+local community = makeCard(pageInfo, UDim2.new(0, 380, 0, 250), UDim2.new(0, 0, 0, 0))
+cardHeader(community, "Community", "👥")
+
+local banner = Instance.new("ImageLabel")
+banner.Size = UDim2.new(1, -24, 0, 130)
+banner.Position = UDim2.new(0, 12, 0, 40)
+banner.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
+banner.BorderSizePixel = 0
+banner.Image = LOGO_ID
+banner.ScaleType = Enum.ScaleType.Crop
+banner.Parent = community
+corner(banner, 8)
+stroke(banner, COLOR.Stroke, 1)
+
+local bannerOverlay = Instance.new("TextLabel")
+bannerOverlay.Size = UDim2.new(1, 0, 0, 48)
+bannerOverlay.Position = UDim2.new(0, 0, 1, -50)
+bannerOverlay.BackgroundTransparency = 1
+bannerOverlay.Text = "ALZ HUB\nVERSION : 1.0.0\nSTATUS : UI SAJA"
+bannerOverlay.Font = Enum.Font.GothamBold
+bannerOverlay.TextSize = 11
+bannerOverlay.TextColor3 = COLOR.Text
+bannerOverlay.TextStrokeTransparency = 0.4
+bannerOverlay.Parent = banner
+
+local function socialBtn(parent, pos, label, icon)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0.5, -18, 0, 32)
+	b.Position = pos
+	b.BackgroundColor3 = COLOR.Card
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = false
+	b.Text = ""
+	b.Parent = parent
+	corner(b, 8)
+	stroke(b, COLOR.Stroke, 1)
+	local i = Instance.new("TextLabel")
+	i.Size = UDim2.new(0, 22, 1, 0)
+	i.Position = UDim2.new(0, 10, 0, 0)
+	i.BackgroundTransparency = 1
+	i.Text = icon
+	i.TextSize = 14
+	i.TextColor3 = COLOR.Text
+	i.Parent = b
+	local t = Instance.new("TextLabel")
+	t.Size = UDim2.new(1, -36, 1, 0)
+	t.Position = UDim2.new(0, 34, 0, 0)
+	t.BackgroundTransparency = 1
+	t.Text = label
+	t.Font = Enum.Font.GothamBold
+	t.TextSize = 11
+	t.TextColor3 = COLOR.Text
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	t.Parent = b
+	b.MouseEnter:Connect(function() b.BackgroundColor3 = COLOR.Bg end)
+	b.MouseLeave:Connect(function() b.BackgroundColor3 = COLOR.Card end)
+	return b
+end
+
+socialBtn(community, UDim2.new(0, 12, 0, 178), "DISCORD ALZ HUB", "💬")
+socialBtn(community, UDim2.new(0.5, 6, 0, 178), "CHANNEL ALZ HUB", "▶")
+
+local divider = Instance.new("Frame")
+divider.Size = UDim2.new(1, -24, 0, 1)
+divider.Position = UDim2.new(0, 12, 0, 218)
+divider.BackgroundColor3 = COLOR.Stroke
+divider.BorderSizePixel = 0
+divider.Parent = community
+
+local thanks = Instance.new("TextLabel")
+thanks.Size = UDim2.new(1, -24, 0, 20)
+thanks.Position = UDim2.new(0, 12, 0, 224)
+thanks.BackgroundTransparency = 1
+thanks.Text = "Terima kasih sudah menggunakan AlzHub!"
+thanks.Font = Enum.Font.Gotham
+thanks.TextSize = 11
+thanks.TextColor3 = COLOR.TextDim
+thanks.Parent = community
+
+local infoDetail = makeCard(pageInfo, UDim2.new(0, 180, 0, 130), UDim2.new(0, 392, 0, 0))
+cardHeader(infoDetail, "Info Detail", "⌄")
+
+local function statRow(parent, y, label, value, icon)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -24, 0, 24)
+	row.Position = UDim2.new(0, 12, 0, y)
+	row.BackgroundTransparency = 1
+	row.Parent = parent
+	local i = Instance.new("TextLabel")
+	i.Size = UDim2.new(0, 20, 1, 0)
+	i.BackgroundTransparency = 1
+	i.Text = icon
+	i.TextSize = 12
+	i.TextColor3 = COLOR.TextDim
+	i.Parent = row
+	local l = Instance.new("TextLabel")
+	l.Size = UDim2.new(1, -60, 1, 0)
+	l.Position = UDim2.new(0, 22, 0, 0)
+	l.BackgroundTransparency = 1
+	l.Text = label
+	l.Font = Enum.Font.Gotham
+	l.TextSize = 12
+	l.TextColor3 = COLOR.Text
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Parent = row
+	local v = Instance.new("TextLabel")
+	v.Size = UDim2.new(0, 40, 1, 0)
+	v.Position = UDim2.new(1, -40, 0, 0)
+	v.BackgroundTransparency = 1
+	v.Text = value
+	v.Font = Enum.Font.GothamMedium
+	v.TextSize = 12
+	v.TextColor3 = COLOR.Text
+	v.TextXAlignment = Enum.TextXAlignment.Right
+	v.Parent = row
+	return v
+end
+
+local valPlayers = statRow(infoDetail, 38, "Pemain", "0", "👥")
+local valPing    = statRow(infoDetail, 66, "Ping", "- ms", "📶")
+local valDur     = statRow(infoDetail, 94, "Durasi", "00:00", "⏱")
+
+local startTime = tick()
+task.spawn(function()
+	while gui.Parent do
+		valPlayers.Text = tostring(#Players:GetPlayers())
+		local ping = player:GetNetworkPing()
+		valPing.Text = string.format("%d ms", math.floor(ping * 1000 + 0.5))
+		local elapsed = math.floor(tick() - startTime)
+		valDur.Text = string.format("%02d:%02d", math.floor(elapsed / 60), elapsed % 60)
+		task.wait(1)
+	end
+end)
+
+local quick = makeCard(pageInfo, UDim2.new(0, 180, 0, 130), UDim2.new(0, 392, 0, 140))
+cardHeader(quick, "Pengaturan Cepat", "⌄")
+
+local function toggleRow(parent, y, label, default)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -24, 0, 24)
+	row.Position = UDim2.new(0, 12, 0, y)
+	row.BackgroundTransparency = 1
+	row.Parent = parent
+	local l = Instance.new("TextLabel")
+	l.Size = UDim2.new(1, -60, 1, 0)
+	l.BackgroundTransparency = 1
+	l.Text = label
+	l.Font = Enum.Font.Gotham
+	l.TextSize = 12
+	l.TextColor3 = COLOR.Text
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Parent = row
+
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.new(0, 38, 0, 20)
+	bg.Position = UDim2.new(1, -38, 0.5, -10)
+	bg.BackgroundColor3 = default and COLOR.Text or COLOR.ToggleOff
+	bg.BorderSizePixel = 0
+	bg.Parent = row
+	corner(bg, 10)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.new(0, 14, 0, 14)
+	knob.Position = default and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+	knob.BackgroundColor3 = default and COLOR.Bg or COLOR.Text
+	knob.BorderSizePixel = 0
+	knob.Parent = bg
+	corner(knob, 7)
+
+	local state = default
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 1, 0)
+	btn.BackgroundTransparency = 1
+	btn.Text = ""
+	btn.Parent = row
+
+	btn.MouseButton1Click:Connect(function()
+		state = not state
+		bg.BackgroundColor3 = state and COLOR.Text or COLOR.ToggleOff
+		local goal = {Position = state and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)}
+		TweenService:Create(knob, TweenInfo.new(0.15, Enum.EasingStyle.Quad), goal):Play()
+		knob.BackgroundColor3 = state and COLOR.Bg or COLOR.Text
+	end)
+	return {row = row, set = function(v) state = v end, get = function() return state end}
+end
+
+toggleRow(quick, 38, "Mode Ringkas", true)
+toggleRow(quick, 66, "Animasi Menu", true)
+
+local sliderRow = Instance.new("Frame")
+sliderRow.Size = UDim2.new(1, -24, 0, 24)
+sliderRow.Position = UDim2.new(0, 12, 0, 94)
+sliderRow.BackgroundTransparency = 1
+sliderRow.Parent = quick
+
+local sliderLabel = Instance.new("TextLabel")
+sliderLabel.Size = UDim2.new(0, 70, 1, 0)
+sliderLabel.BackgroundTransparency = 1
+sliderLabel.Text = "Transparansi"
+sliderLabel.Font = Enum.Font.Gotham
+sliderLabel.TextSize = 12
+sliderLabel.TextColor3 = COLOR.Text
+sliderLabel.TextXAlignment = Enum.TextXAlignment.Left
+sliderLabel.Parent = sliderRow
+
+local sliderTrack = Instance.new("Frame")
+sliderTrack.Size = UDim2.new(0, 48, 0, 4)
+sliderTrack.Position = UDim2.new(1, -68, 0.5, -2)
+sliderTrack.BackgroundColor3 = COLOR.ToggleOff
+sliderTrack.BorderSizePixel = 0
+sliderTrack.Parent = sliderRow
+corner(sliderTrack, 2)
+
+local sliderFill = Instance.new("Frame")
+sliderFill.Size = UDim2.new(0, 0, 1, 0)
+sliderFill.BackgroundColor3 = COLOR.Text
+sliderFill.BorderSizePixel = 0
+sliderFill.Parent = sliderTrack
+corner(sliderFill, 2)
+
+local sliderKnob = Instance.new("Frame")
+sliderKnob.Size = UDim2.new(0, 10, 0, 10)
+sliderKnob.Position = UDim2.new(0, -5, 0.5, -5)
+sliderKnob.BackgroundColor3 = COLOR.Text
+sliderKnob.BorderSizePixel = 0
+sliderKnob.ZIndex = 2
+sliderKnob.Parent = sliderTrack
+corner(sliderKnob, 5)
+
+local sliderValue = Instance.new("TextLabel")
+sliderValue.Size = UDim2.new(0, 28, 1, 0)
+sliderValue.Position = UDim2.new(1, -28, 0, 0)
+sliderValue.BackgroundTransparency = 1
+sliderValue.Text = "0%"
+sliderValue.Font = Enum.Font.GothamMedium
+sliderValue.TextSize = 11
+sliderValue.TextColor3 = COLOR.Text
+sliderValue.TextXAlignment = Enum.TextXAlignment.Right
+sliderValue.Parent = sliderRow
+
+local dragging = false
+local function updateSlider(x)
+	local absX = x - sliderTrack.AbsolutePosition.X
+	local pct = math.clamp(absX / sliderTrack.AbsoluteSize.X, 0, 1)
+	sliderFill.Size = UDim2.new(pct, 0, 1, 0)
+	sliderKnob.Position = UDim2.new(pct, -5, 0.5, -5)
+	sliderValue.Text = string.format("%d%%", math.floor(pct * 100 + 0.5))
+	root.BackgroundTransparency = pct * 0.8
+	sidebar.BackgroundTransparency = pct * 0.8
+	topbar.BackgroundTransparency = pct * 0.8
+end
+
+sliderTrack.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		updateSlider(input.Position.X)
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		updateSlider(input.Position.X)
+	end
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+
+local about = makeCard(pageInfo, UDim2.new(1, 0, 0, 82), UDim2.new(0, 0, 0, 260))
+cardHeader(about, "Tentang AlzHub", "ⓘ")
+
+local aboutText = Instance.new("TextLabel")
+aboutText.Size = UDim2.new(1, -24, 0, 34)
+aboutText.Position = UDim2.new(0, 12, 0, 34)
+aboutText.BackgroundTransparency = 1
+aboutText.Text = "AlzHub adalah UI Script sederhana dengan desain modern untuk pengalaman bermain Roblox yang lebih nyaman."
+aboutText.Font = Enum.Font.Gotham
+aboutText.TextSize = 11
+aboutText.TextColor3 = COLOR.TextDim
+aboutText.TextWrapped = true
+aboutText.TextXAlignment = Enum.TextXAlignment.Left
+aboutText.TextYAlignment = Enum.TextYAlignment.Top
+aboutText.Parent = about
+
+local enjoy = Instance.new("TextLabel")
+enjoy.Size = UDim2.new(1, -24, 0, 16)
+enjoy.Position = UDim2.new(0, 12, 1, -20)
+enjoy.BackgroundTransparency = 1
+enjoy.Text = "Enjoy Your Game!"
+enjoy.Font = Enum.Font.GothamItalic
+enjoy.TextSize = 11
+enjoy.TextColor3 = COLOR.Text
+enjoy.Parent = about
+
+local dummyTabs = {"Exclusive", "Survivor", "Killer", "ESP", "Match Info", "Config"}
+for _, name in ipairs(dummyTabs) do
+	local p = makePage(name)
+	local c = makeCard(p, UDim2.new(1, 0, 0, 120), UDim2.new(0, 0, 0, 0))
+	cardHeader(c, name, "•")
+	local body = Instance.new("TextLabel")
+	body.Size = UDim2.new(1, -24, 0, 60)
+	body.Position = UDim2.new(0, 12, 0, 38)
+	body.BackgroundTransparency = 1
+	body.Text = name .. " — fitur siap diisi. hook ke fungsi lo di sini."
+	body.Font = Enum.Font.Gotham
+	body.TextSize = 12
+	body.TextColor3 = COLOR.TextDim
+	body.TextWrapped = true
+	body.TextXAlignment = Enum.TextXAlignment.Left
+	body.TextYAlignment = Enum.TextYAlignment.Top
+	body.Parent = c
+end
+
+-- ============ INIT & HOTKEY ============
+selectTab("Info")
+pageTitle.Text = activeTab
+
+for name, btn in pairs(navButtons) do
+	btn.MouseButton1Click:Connect(function()
+		selectTab(name)
+		pageTitle.Text = name
+	end)
+end
+
+UserInputService.InputBegan:Connect(function(input, gp)
+	if gp then return end
+	if input.KeyCode == Enum.KeyCode.RightShift then
+		root.Visible = not root.Visible
+		outerLogo.Visible = root.Visible
+	end
+end)
