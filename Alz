@@ -1,4 +1,4 @@
--- DBD_ESP_autoexec.lua (Luau, executor Roblox, tanpa GUI)
+-- DBD_ESP_Final.lua (Luau, executor Roblox, tanpa GUI, auto execute)
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 local env = (getgenv and getgenv()) or _G
@@ -13,30 +13,68 @@ while not LocalPlayer do
 end
 
 local CONFIG = {
-    -- ASUMSI: diambil dari kata "killer"/"survivor" di permintaan Anda, belum dicek di game.
+    -- Peran pemain. ASUMSI: kata kunci dari permintaan Anda, belum dicek di game.
     KillerKeywords   = {"killer"},
     SurvivorKeywords = {"survivor"},
-    -- ASUMSI: nama atribut belum diverifikasi.
-    AttributeNames = {"Role", "Team"},
+    AttributeNames   = {"Role", "Team"}, -- ASUMSI
     KillerColor   = Color3.fromRGB(255, 40, 40),
     SurvivorColor = Color3.fromRGB(0, 255, 255),
-    FillTransparency = 0.75,
-    RefreshInterval = 0.5,
-    DiagnosticDelay = 8, -- detik sebelum cetak diagnosa jika belum ada peran terdeteksi
+    PlayerFillTransparency = 0.75,
+
+    -- Generator. ASUMSI: nama model dan nama progress belum diverifikasi.
+    GenNameKeywords = {"generator"},
+    ProgressNames   = {"Progress", "Percent", "RepairProgress", "Repair"},
+    -- UNSET: nama part mesin. Isi setelah melihat struktur di konsol atau Dex.
+    EngineNames    = {}, -- nama persis, contoh: {"Engine"}
+    EngineKeywords = {}, -- potongan nama, contoh: {"engine", "motor"}
+    -- ASUMSI: aura kuning game adalah Highlight; bagian yang disorotnya ikut dikecualikan.
+    AutoDetectGameAura = true,
+    GenColor = Color3.fromRGB(170, 60, 255),
+    GenFillTransparency = 0.55,
+    TextColor = Color3.fromRGB(255, 255, 255),
+
+    PlayerRefresh = 0.5,
+    GenUpdate = 0.25,
+    GenRescan = 1,
+    DiagnosticDelay = 8,
+    HighlightBudget = 31, -- batas Highlight aktif Roblox, dibagi pemain dan generator
 }
 
-local function matches(text, keywords)
+local container = (gethui and gethui()) or game:GetService("CoreGui")
+
+local function makeHighlight(adornee, color, fillTransparency)
+    local h = Instance.new("Highlight")
+    h.Adornee = adornee
+    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    h.OutlineColor = color
+    h.FillColor = color
+    h.FillTransparency = fillTransparency
+    h.Parent = container
+    return h
+end
+
+local function containsKeyword(text, keywords)
     if type(text) ~= "string" then return false end
     text = text:lower()
     for _, k in ipairs(keywords) do
-        if text:find(k, 1, true) then return true end
+        if text:find(k:lower(), 1, true) then return true end
     end
     return false
 end
 
+local function equalsName(text, names)
+    for _, k in ipairs(names) do
+        if text == k:lower() then return true end
+    end
+    return false
+end
+
+----------------------------------------------------------------
+-- ESP pemain
+----------------------------------------------------------------
 local function classify(text)
-    if matches(text, CONFIG.KillerKeywords) then return "Killer" end
-    if matches(text, CONFIG.SurvivorKeywords) then return "Survivor" end
+    if containsKeyword(text, CONFIG.KillerKeywords) then return "Killer" end
+    if containsKeyword(text, CONFIG.SurvivorKeywords) then return "Survivor" end
     return nil
 end
 
@@ -61,66 +99,297 @@ local function resolveRole(player)
     return nil
 end
 
-local container = (gethui and gethui()) or game:GetService("CoreGui")
-local entries = {} -- [Player] = {highlight, role, character}
+local playerEntries = {} -- [Player] = {highlight, role, character}
 
-local function removeEntry(player)
-    local e = entries[player]
+local function removePlayerEntry(player)
+    local e = playerEntries[player]
     if e then
         e.highlight:Destroy()
-        entries[player] = nil
+        playerEntries[player] = nil
     end
 end
 
-local function apply(player)
+local function applyPlayer(player)
     if player == LocalPlayer then return end
     local character = player.Character
     local role = resolveRole(player)
     if not character or not character.Parent or not role then
-        removeEntry(player)
+        removePlayerEntry(player)
         return
     end
-    local e = entries[player]
+    local e = playerEntries[player]
     if e and e.character == character and e.role == role then return end
-    removeEntry(player)
-
+    removePlayerEntry(player)
     local color = (role == "Killer") and CONFIG.KillerColor or CONFIG.SurvivorColor
-    local h = Instance.new("Highlight")
-    h.Adornee = character
-    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-    h.OutlineColor = color
-    h.FillColor = color
-    h.FillTransparency = CONFIG.FillTransparency
-    h.Parent = container
-    entries[player] = {highlight = h, role = role, character = character}
+    playerEntries[player] = {
+        highlight = makeHighlight(character, color, CONFIG.PlayerFillTransparency),
+        role = role,
+        character = character,
+    }
 end
 
-local acc, elapsed, diagnosed = 0, 0, false
-local conn = RunService.Heartbeat:Connect(function(dt)
-    acc += dt
-    elapsed += dt
-    if acc < CONFIG.RefreshInterval then return end
-    acc = 0
-    local found = false
-    for _, p in ipairs(Players:GetPlayers()) do
-        apply(p)
-        if entries[p] then found = true end
+----------------------------------------------------------------
+-- ESP generator
+----------------------------------------------------------------
+local tracked = {} -- [Instance] = {index, highlights, excluded, gui, label}
+local counter = 0
+
+-- Highlight milik game (bukan milik skrip) untuk mendeteksi aura mesin.
+local foreign = {}
+local function trackForeign(d)
+    if d:IsA("Highlight") then foreign[d] = true end
+end
+for _, d in ipairs(workspace:GetDescendants()) do trackForeign(d) end
+local foreignConn = workspace.DescendantAdded:Connect(trackForeign)
+
+local function hasTrackedAncestor(inst)
+    local p = inst.Parent
+    while p do
+        if tracked[p] then return true end
+        p = p.Parent
     end
-    if not found and not diagnosed and elapsed >= CONFIG.DiagnosticDelay then
-        diagnosed = true
-        warn("[ESP] Belum ada peran terdeteksi. Data pemain:")
+    return false
+end
+
+local function readProgress(inst)
+    for _, n in ipairs(CONFIG.ProgressNames) do
+        local v = inst:GetAttribute(n)
+        if type(v) == "number" then return v end
+    end
+    for _, n in ipairs(CONFIG.ProgressNames) do
+        local c = inst:FindFirstChild(n, true)
+        if c and (c:IsA("NumberValue") or c:IsA("IntValue")) then return c.Value end
+    end
+    return nil
+end
+
+-- ASUMSI: nilai <= 1 dianggap pecahan (x100). Nilai persis 1 dibaca 100%.
+local function formatProgress(v)
+    if v == nil then return "?" end
+    if v <= 1 then v = v * 100 end
+    return string.format("%d%%", math.clamp(math.floor(v + 0.5), 0, 100))
+end
+
+local function anchorPart(inst)
+    if inst:IsA("BasePart") then return inst end
+    if inst:IsA("Model") and inst.PrimaryPart then return inst.PrimaryPart end
+    return inst:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function computeExcluded(gen)
+    local ex = {}
+    if #CONFIG.EngineNames > 0 or #CONFIG.EngineKeywords > 0 then
+        for _, d in ipairs(gen:GetDescendants()) do
+            if d:IsA("BasePart") or d:IsA("Model") then
+                local n = d.Name:lower()
+                if equalsName(n, CONFIG.EngineNames) or containsKeyword(n, CONFIG.EngineKeywords) then
+                    ex[d] = true
+                end
+            end
+        end
+    end
+    if CONFIG.AutoDetectGameAura then
+        for h in pairs(foreign) do
+            if not h.Parent then
+                foreign[h] = nil
+            else
+                local t = h.Adornee or h.Parent
+                if t and t ~= gen and t:IsDescendantOf(gen) then ex[t] = true end
+            end
+        end
+    end
+    return ex
+end
+
+local function setsEqual(a, b)
+    for k in pairs(a) do if not b[k] then return false end end
+    for k in pairs(b) do if not a[k] then return false end end
+    return true
+end
+
+local function containsExcluded(inst, excluded)
+    for ex in pairs(excluded) do
+        if ex:IsDescendantOf(inst) then return true end
+    end
+    return false
+end
+
+-- Part yang membungkus mesin tidak disorot sendiri; hanya anak-anaknya yang aman.
+local function collectSegments(inst, excluded, out)
+    for _, c in ipairs(inst:GetChildren()) do
+        if excluded[c] then
+            -- lewati bagian mesin
+        elseif containsExcluded(c, excluded) then
+            collectSegments(c, excluded, out)
+        elseif c:IsA("BasePart") or c:FindFirstChildWhichIsA("BasePart", true) then
+            out[#out + 1] = c
+        end
+    end
+end
+
+local function destroyHighlights(e)
+    for _, h in ipairs(e.highlights) do h:Destroy() end
+    e.highlights = {}
+end
+
+local function rebuild(gen, e, excluded)
+    destroyHighlights(e)
+    e.excluded = excluded
+    if next(excluded) == nil then
+        e.highlights[1] = makeHighlight(gen, CONFIG.GenColor, CONFIG.GenFillTransparency)
+    else
+        local segs = {}
+        collectSegments(gen, excluded, segs)
+        for _, s in ipairs(segs) do
+            e.highlights[#e.highlights + 1] = makeHighlight(s, CONFIG.GenColor, CONFIG.GenFillTransparency)
+        end
+    end
+end
+
+local function untrack(inst)
+    local e = tracked[inst]
+    if e then
+        destroyHighlights(e)
+        e.gui:Destroy()
+        tracked[inst] = nil
+    end
+end
+
+local function consider(inst)
+    if tracked[inst] then return end
+    if not (inst:IsA("Model") or inst:IsA("BasePart")) then return end
+    if not containsKeyword(inst.Name, CONFIG.GenNameKeywords) then return end
+    if hasTrackedAncestor(inst) then return end
+    if Players:GetPlayerFromCharacter(inst) then return end
+
+    counter += 1
+    local gui = Instance.new("BillboardGui")
+    gui.AlwaysOnTop = true
+    gui.Size = UDim2.fromOffset(120, 24)
+    gui.StudsOffset = Vector3.new(0, 3, 0)
+    gui.Adornee = anchorPart(inst)
+    gui.Parent = container
+
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Size = UDim2.fromScale(1, 1)
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 14
+    label.TextColor3 = CONFIG.TextColor
+    label.TextStrokeTransparency = 0.3
+    label.Text = "GEN" .. counter
+    label.Parent = gui
+
+    local e = {index = counter, highlights = {}, excluded = {}, gui = gui, label = label}
+    tracked[inst] = e
+    rebuild(inst, e, computeExcluded(inst))
+end
+
+for _, d in ipairs(workspace:GetDescendants()) do consider(d) end
+local addedConn = workspace.DescendantAdded:Connect(consider)
+local removingConn = workspace.DescendantRemoving:Connect(untrack)
+
+local function printTree(inst, depth, lines)
+    if lines.n >= 80 or depth > 4 then return end
+    lines.n += 1
+    print(string.rep("  ", depth) .. inst.ClassName .. " " .. inst.Name)
+    for _, c in ipairs(inst:GetChildren()) do printTree(c, depth + 1, lines) end
+end
+
+----------------------------------------------------------------
+-- Loop
+----------------------------------------------------------------
+local elapsed = 0
+local pAcc, gAcc, gRescan = 0, 0, 0
+local playerDiagnosed, genDiagnosed, budgetWarned = false, false, false
+
+local conn = RunService.Heartbeat:Connect(function(dt)
+    elapsed += dt
+    pAcc += dt
+    gAcc += dt
+    gRescan += dt
+
+    if pAcc >= CONFIG.PlayerRefresh then
+        pAcc = 0
+        local found = false
         for _, p in ipairs(Players:GetPlayers()) do
-            local c = p.Character
-            print(p.Name, "team=", p.Team and p.Team.Name, "parent=", c and c.Parent and c.Parent.Name)
+            applyPlayer(p)
+            if playerEntries[p] then found = true end
+        end
+        if not found and not playerDiagnosed and elapsed >= CONFIG.DiagnosticDelay then
+            playerDiagnosed = true
+            warn("[ESP] Belum ada peran pemain terdeteksi. Data pemain:")
+            for _, p in ipairs(Players:GetPlayers()) do
+                local c = p.Character
+                print(p.Name, "team=", p.Team and p.Team.Name, "parent=", c and c.Parent and c.Parent.Name)
+            end
+        end
+    end
+
+    if gAcc >= CONFIG.GenUpdate then
+        gAcc = 0
+        local doRescan = gRescan >= CONFIG.GenRescan
+        if doRescan then gRescan = 0 end
+
+        local count, genHighlights, anyExcluded = 0, 0, false
+        for inst, e in pairs(tracked) do
+            count += 1
+            if not inst:IsDescendantOf(workspace) then
+                untrack(inst)
+            else
+                local stale = false
+                for _, h in ipairs(e.highlights) do
+                    if not h.Adornee or not h.Adornee:IsDescendantOf(workspace) then stale = true break end
+                end
+                if doRescan or stale then
+                    local ex = computeExcluded(inst)
+                    if stale or not setsEqual(ex, e.excluded) then rebuild(inst, e, ex) end
+                end
+                if next(e.excluded) ~= nil then anyExcluded = true end
+                genHighlights += #e.highlights
+                if not e.gui.Adornee or not e.gui.Adornee:IsDescendantOf(workspace) then
+                    e.gui.Adornee = anchorPart(inst)
+                end
+                e.label.Text = string.format("GEN%d | %s", e.index, formatProgress(readProgress(inst)))
+            end
+        end
+
+        local playerHighlights = 0
+        for _ in pairs(playerEntries) do playerHighlights += 1 end
+        if not budgetWarned and genHighlights + playerHighlights > CONFIG.HighlightBudget then
+            budgetWarned = true
+            warn(("[ESP] %d Highlight dipakai (pemain %d, generator %d); batas Roblox sekitar %d."):format(
+                genHighlights + playerHighlights, playerHighlights, genHighlights, CONFIG.HighlightBudget))
+        end
+
+        if not genDiagnosed and elapsed >= CONFIG.DiagnosticDelay then
+            if count == 0 then
+                genDiagnosed = true
+                warn("[ESP] Tidak ada generator ditemukan. Anak langsung workspace:")
+                for _, c in ipairs(workspace:GetChildren()) do
+                    print(c.ClassName, c.Name, #c:GetChildren())
+                end
+            elseif not anyExcluded then
+                genDiagnosed = true
+                warn("[ESP] Part mesin belum terdeteksi, seluruh generator disorot. Struktur satu generator:")
+                for inst in pairs(tracked) do
+                    printTree(inst, 0, {n = 0})
+                    break
+                end
+            end
         end
     end
 end)
 
-local removing = Players.PlayerRemoving:Connect(removeEntry)
+local removingPlayerConn = Players.PlayerRemoving:Connect(removePlayerEntry)
 
 env.ESP_STOP = function()
     conn:Disconnect()
-    removing:Disconnect()
-    for p in pairs(entries) do removeEntry(p) end
+    removingPlayerConn:Disconnect()
+    addedConn:Disconnect()
+    removingConn:Disconnect()
+    foreignConn:Disconnect()
+    for p in pairs(playerEntries) do removePlayerEntry(p) end
+    for inst in pairs(tracked) do untrack(inst) end
     env.ESP_STOP = nil
 end
