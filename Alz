@@ -432,8 +432,9 @@ end
 local generatorESP = {}
 do
 	local CONFIG = {
-		-- ASUMSI: nama model belum diverifikasi di game.
+		-- ASUMSI: nama model dan nama progress belum diverifikasi di game.
 		NameKeywords = {"generator"},
+		ProgressNames = {"Progress", "Percent", "RepairProgress", "Repair"},
 		-- UNSET: nama part mesin. Isi setelah melihat struktur di konsol atau Dex.
 		EngineNames = {},    -- nama persis, contoh: {"Engine"}
 		EngineKeywords = {}, -- potongan nama, contoh: {"engine", "motor"}
@@ -441,15 +442,18 @@ do
 		AutoDetectGameAura = true,
 		Color = Color3.fromRGB(170, 60, 255),
 		FillTransparency = 0.55,
+		TextColor = Color3.fromRGB(255, 255, 255),
 		UpdateInterval = 0.25,
 		RescanInterval = 1,
 		DiagnosticDelay = 8,
 		HighlightBudget = 31, -- batas Highlight aktif Roblox; ESP lain ikut memakainya
 	}
 
-	local tracked = {} -- [Instance] = {highlights, excluded}
+	local tracked = {} -- [Instance] = {index, highlights, excluded, gui, label}
+	local counter = 0
 	local foreign = {} -- Highlight milik game
 	local foreignConn, addedConn, removingConn, conn
+	local highlightOn, labelsOn = false, false
 
 	local function trackForeign(d)
 		if d:IsA("Highlight") then foreign[d] = true end
@@ -477,6 +481,31 @@ do
 			p = p.Parent
 		end
 		return false
+	end
+
+	local function readProgress(inst)
+		for _, n in ipairs(CONFIG.ProgressNames) do
+			local v = inst:GetAttribute(n)
+			if type(v) == "number" then return v end
+		end
+		for _, n in ipairs(CONFIG.ProgressNames) do
+			local c = inst:FindFirstChild(n, true)
+			if c and (c:IsA("NumberValue") or c:IsA("IntValue")) then return c.Value end
+		end
+		return nil
+	end
+
+	-- ASUMSI: nilai <= 1 dianggap pecahan (x100). Nilai persis 1 dibaca 100%.
+	local function formatProgress(v)
+		if v == nil then return "?" end
+		if v <= 1 then v = v * 100 end
+		return string.format("%d%%", math.clamp(math.floor(v + 0.5), 0, 100))
+	end
+
+	local function anchorPart(inst)
+		if inst:IsA("BasePart") then return inst end
+		if inst:IsA("Model") and inst.PrimaryPart then return inst.PrimaryPart end
+		return inst:FindFirstChildWhichIsA("BasePart", true)
 	end
 
 	local function computeExcluded(gen)
@@ -564,6 +593,7 @@ do
 		local e = tracked[inst]
 		if e then
 			destroyHighlights(e)
+			e.gui:Destroy()
 			tracked[inst] = nil
 		end
 	end
@@ -575,9 +605,28 @@ do
 		if hasTrackedAncestor(inst) then return end
 		if Players:GetPlayerFromCharacter(inst) then return end
 
-		local e = { highlights = {}, excluded = {} }
+		counter += 1
+		local gui = Instance.new("BillboardGui")
+		gui.AlwaysOnTop = true
+		gui.Size = UDim2.fromOffset(120, 24)
+		gui.StudsOffset = Vector3.new(0, 3, 0)
+		gui.Adornee = anchorPart(inst)
+		gui.Enabled = labelsOn
+		gui.Parent = parent
+
+		local lbl = Instance.new("TextLabel")
+		lbl.BackgroundTransparency = 1
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextSize = 14
+		lbl.TextColor3 = CONFIG.TextColor
+		lbl.TextStrokeTransparency = 0.3
+		lbl.Text = "GEN" .. counter
+		lbl.Parent = gui
+
+		local e = { index = counter, highlights = {}, excluded = {}, gui = gui, label = lbl }
 		tracked[inst] = e
-		rebuild(inst, e, computeExcluded(inst))
+		if highlightOn then rebuild(inst, e, computeExcluded(inst)) end
 	end
 
 	local function printTree(inst, depth, lines)
@@ -594,6 +643,7 @@ do
 		if foreignConn then foreignConn:Disconnect() foreignConn = nil end
 		for inst in pairs(tracked) do untrack(inst) end
 		foreign = {}
+		counter = 0
 	end
 
 	local function start()
@@ -621,16 +671,24 @@ do
 				if not inst:IsDescendantOf(workspace) then
 					untrack(inst)
 				else
-					local stale = false
-					for _, h in ipairs(e.highlights) do
-						if not h.Adornee or not h.Adornee:IsDescendantOf(workspace) then stale = true break end
+					if highlightOn then
+						local stale = false
+						for _, h in ipairs(e.highlights) do
+							if not h.Adornee or not h.Adornee:IsDescendantOf(workspace) then stale = true break end
+						end
+						if doRescan or stale then
+							local ex = computeExcluded(inst)
+							if stale or not setsEqual(ex, e.excluded) then rebuild(inst, e, ex) end
+						end
+						if next(e.excluded) ~= nil then anyExcluded = true end
+						total += #e.highlights
 					end
-					if doRescan or stale then
-						local ex = computeExcluded(inst)
-						if stale or not setsEqual(ex, e.excluded) then rebuild(inst, e, ex) end
+					if labelsOn then
+						if not e.gui.Adornee or not e.gui.Adornee:IsDescendantOf(workspace) then
+							e.gui.Adornee = anchorPart(inst)
+						end
+						e.label.Text = string.format("GEN%d | %s", e.index, formatProgress(readProgress(inst)))
 					end
-					if next(e.excluded) ~= nil then anyExcluded = true end
-					total += #e.highlights
 				end
 			end
 
@@ -646,7 +704,7 @@ do
 					for _, c in ipairs(workspace:GetChildren()) do
 						print(c.ClassName, c.Name, #c:GetChildren())
 					end
-				elseif not anyExcluded then
+				elseif highlightOn and not anyExcluded then
 					diagnosed = true
 					warn("[GenESP] Part mesin belum terdeteksi, seluruh generator disorot. Struktur satu generator:")
 					for inst in pairs(tracked) do
@@ -658,9 +716,32 @@ do
 		end)
 	end
 
-	function generatorESP.setEnabled(v)
-		if v then start() else stop() end
+	local function ensureRunning()
+		if highlightOn or labelsOn then start() else stop() end
 	end
+
+	function generatorESP.setHighlight(v)
+		local wasRunning = conn ~= nil
+		highlightOn = v
+		ensureRunning()
+		if wasRunning then
+			for inst, e in pairs(tracked) do
+				if v then
+					rebuild(inst, e, computeExcluded(inst))
+				else
+					destroyHighlights(e)
+					e.excluded = {}
+				end
+			end
+		end
+	end
+
+	function generatorESP.setLabels(v)
+		labelsOn = v
+		ensureRunning()
+		for _, e in pairs(tracked) do e.gui.Enabled = v end
+	end
+
 	generatorESP.stop = stop
 end
 
@@ -841,7 +922,8 @@ toggle(espBody, 48, "Esp Killer", false, function(v) killerESP.setEnabled(v) end
 
 local espMaps = card(espPage, PAGE_X + 247 + 10, PAGE_Y, 248, 114, "ESP Maps", "🗺")
 local mapsBody = create("Frame", { Position = UDim2.fromOffset(0, 28), Size = UDim2.new(1, 0, 1, -28), BackgroundTransparency = 1, ZIndex = 5, Parent = espMaps })
-toggle(mapsBody, 0, "Generator", false, function(v) generatorESP.setEnabled(v) end)
+toggle(mapsBody, 0, "Generator", false, function(v) generatorESP.setHighlight(v) end)
+toggle(mapsBody, 24, "Gen Numbres & Progres", false, function(v) generatorESP.setLabels(v) end)
 
 -- ============ TAB BUTTONS ============
 local tabButtons = {}
