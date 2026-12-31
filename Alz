@@ -1,1118 +1,197 @@
---[[
-    AlzHub UI  |  VERSION 1.0.0  |  STATUS: ACTIVE
-    UI + ESP Survivor + ESP Killer (Highlight).
-]]
-
-do
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
-local Stats = game:GetService("Stats")
+
 local LocalPlayer = Players.LocalPlayer
 
--- ============ KONFIGURASI ============
-local LOGO = "rbxassetid://105905158432242"
-local BG = "rbxassetid://134810586239514"
-local BANNER = "rbxassetid://134810586239514" -- gambar bagian tengah (banner Community)
-local SIDEBAR_LOGO = "rbxassetid://118700950491079" -- logo kotak sidebar
-local BANNER_SCALE = Enum.ScaleType.Crop -- Crop = penuh tanpa gepeng (tepi bisa terpotong); Stretch = penuh, gambar bisa melar
-local DISCORD_LINK = "" -- isi link Discord kamu
-local CHANNEL_LINK = "https://whatsapp.com/channel/0029VbF86uUF6smtPulGQ60G" -- saluran WhatsApp Alz
-local VERSION = "1.0.0"
-local STATUS = "ACTIVE"
-
-local BASE_W, BASE_H = 680, 400
-
-local C = {
-	window = Color3.fromRGB(14, 14, 17),
-	sidebar = Color3.fromRGB(16, 16, 20),
-	card = Color3.fromRGB(17, 17, 21),
-	header = Color3.fromRGB(21, 21, 26),
-	line = Color3.fromRGB(44, 44, 52),
-	text = Color3.fromRGB(240, 240, 244),
-	sub = Color3.fromRGB(150, 150, 160),
-	select = Color3.fromRGB(32, 32, 38),
-	btn = Color3.fromRGB(24, 24, 29),
-	green = Color3.fromRGB(40, 220, 80),
+local CONFIG = {
+	ToggleKey = Enum.KeyCode.RightShift,
+	StartEnabled = true,
+	UseDisplayName = false,
+	ShowDistance = true,
+	MaxDistance = 1000,        -- studs; di luar ini nama disembunyikan
+	TextSize = 14,
+	TextColor = Color3.fromRGB(255, 255, 255),
+	UseTeamColor = false,
+	HeightOffset = 2.5,        -- studs di atas Head
+	UpdateInterval = 0.2,      -- detik, untuk jarak dan visibilitas
 }
 
--- ============ PARENT ============
-local function getParent()
-	local ok, h = pcall(function() return gethui and gethui() end)
-	if ok and h then return h end
-	local ok2, cg = pcall(function() return game:GetService("CoreGui") end)
-	if ok2 and cg then
-		local t = Instance.new("Folder")
-		local s = pcall(function() t.Parent = cg end)
-		t:Destroy()
-		if s then return cg end
-	end
-	return LocalPlayer:WaitForChild("PlayerGui")
-end
-
-local parent = getParent()
-do
-	local places = { parent }
-	pcall(function() if gethui then table.insert(places, gethui()) end end)
-	pcall(function() table.insert(places, game:GetService("CoreGui")) end)
-	pcall(function() table.insert(places, LocalPlayer:FindFirstChildOfClass("PlayerGui")) end)
-	for _, place in ipairs(places) do
-		pcall(function()
-			for _, child in ipairs(place:GetChildren()) do
-				if child.Name == "AlzHubUI" then child:Destroy() end
-			end
-		end)
-	end
-end
-
-local conns = {}
-local alive = true
-local function track(c) conns[#conns + 1] = c return c end
-
--- ============ HELPERS ============
-local function create(class, props, children)
-	local i = Instance.new(class)
-	for k, v in pairs(props or {}) do
-		if k ~= "Parent" then i[k] = v end
-	end
-	for _, c in ipairs(children or {}) do c.Parent = i end
-	if props and props.Parent then i.Parent = props.Parent end
-	return i
-end
-
-local function corner(r) return create("UICorner", { CornerRadius = UDim.new(0, r) }) end
-local function stroke(color, th)
-	return create("UIStroke", { Color = color or C.line, Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
-end
-
-local function label(props)
-	local p = {
-		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamMedium,
-		TextColor3 = C.text,
-		TextSize = 13,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		BorderSizePixel = 0,
-	}
-	for k, v in pairs(props) do p[k] = v end
-	return create("TextLabel", p)
-end
-
-local function tween(obj, t, props)
-	local tw = TweenService:Create(obj, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
-	tw:Play()
-	return tw
-end
-
-local function copy(text)
-	local fn = setclipboard or toclipboard or (syn and syn.write_clipboard)
-	if fn and text ~= "" then pcall(fn, text) return true end
-	return false
-end
-
--- ============ SETTINGS STATE ============
-local settings = { compact = false, animation = true, transparency = 0 }
-
--- ============ ROOT ============
-local gui = create("ScreenGui", {
-	Name = "AlzHubUI",
-	ResetOnSpawn = false,
-	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	IgnoreGuiInset = true,
-	DisplayOrder = 999,
-	Parent = parent,
-})
-
-local main = create("Frame", {
-	Name = "Main",
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(BASE_W, BASE_H),
-	BackgroundColor3 = C.window,
-	BorderSizePixel = 0,
-	ClipsDescendants = true,
-	Parent = gui,
-}, { corner(12), stroke(Color3.fromRGB(60, 60, 70), 1) })
-
-local scaleObj = create("UIScale", { Parent = main })
-
-local function baseScale()
-	local vp = gui.AbsoluteSize
-	local s = math.min(1, (vp.X - 20) / BASE_W, (vp.Y - 20) / BASE_H)
-	if s <= 0 then s = 1 end
-	if settings.compact then s = s * 0.85 end
-	return s
-end
-
-local bgImage = create("ImageLabel", {
-	Name = "BG",
-	Size = UDim2.fromScale(1, 1),
-	BackgroundTransparency = 1,
-	Image = BG,
-	ImageTransparency = 0.82,
-	ScaleType = Enum.ScaleType.Crop,
-	ZIndex = 1,
-	Parent = main,
-})
-
--- ============ SIDEBAR ============
-local SIDE_W = 150
-local sidebar = create("Frame", {
-	Size = UDim2.new(0, SIDE_W, 1, 0),
-	BackgroundColor3 = C.sidebar,
-	BackgroundTransparency = 0.15,
-	BorderSizePixel = 0,
-	ZIndex = 2,
-	Parent = main,
-})
-create("Frame", { Position = UDim2.new(0, SIDE_W, 0, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 3, Parent = main })
-
-local logoBox = create("Frame", {
-	Position = UDim2.fromOffset(12, 12), Size = UDim2.fromOffset(38, 38),
-	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, ZIndex = 3, Parent = sidebar,
-}, { corner(8), stroke(C.text, 1.5) })
-local sidebarLogoImg = create("ImageLabel", {
-	Size = UDim2.fromScale(1, 1), Position = UDim2.fromScale(0, 0),
-	BackgroundTransparency = 1, Image = SIDEBAR_LOGO, ScaleType = Enum.ScaleType.Crop, ZIndex = 4, Parent = logoBox,
-}, { corner(8) })
-task.spawn(function()
-	local waited = 0
-	while alive and not sidebarLogoImg.IsLoaded and waited < 5 do
-		task.wait(0.25)
-		waited = waited + 0.25
-	end
-	if alive and not sidebarLogoImg.IsLoaded then
-		sidebarLogoImg.Image = LOGO
-	end
-end)
-label({ Position = UDim2.fromOffset(58, 12), Size = UDim2.fromOffset(88, 38), Text = "AlzHub", Font = Enum.Font.GothamBold, TextSize = 17, ZIndex = 3, Parent = sidebar })
-
-local searchBox = create("Frame", {
-	Position = UDim2.fromOffset(10, 60), Size = UDim2.new(1, -20, 0, 28),
-	BackgroundColor3 = C.btn, BorderSizePixel = 0, ZIndex = 3, Parent = sidebar,
-}, { corner(7), stroke(C.line) })
-label({ Position = UDim2.fromOffset(8, 0), Size = UDim2.fromOffset(18, 28), Text = "🔍", TextSize = 12, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 4, Parent = searchBox })
-local searchInput = create("TextBox", {
-	Position = UDim2.fromOffset(30, 0), Size = UDim2.new(1, -36, 1, 0),
-	BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 12,
-	TextColor3 = C.text, PlaceholderText = "Search", PlaceholderColor3 = C.sub,
-	Text = "", TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, ZIndex = 4, Parent = searchBox,
-})
-
-local tabHolder = create("Frame", {
-	Position = UDim2.fromOffset(0, 98), Size = UDim2.new(1, 0, 0, 236),
-	BackgroundTransparency = 1, ZIndex = 3, Parent = sidebar,
-})
-
--- footer (user)
-create("Frame", { Position = UDim2.new(0, 10, 0, 338), Size = UDim2.new(1, -20, 0, 1), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 3, Parent = sidebar })
-local avatar = create("ImageLabel", {
-	Position = UDim2.fromOffset(10, 350), Size = UDim2.fromOffset(36, 36),
-	BackgroundColor3 = Color3.fromRGB(30, 30, 36), BorderSizePixel = 0, ZIndex = 3, Parent = sidebar,
-}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }), stroke(C.line) })
-task.spawn(function()
-	local ok, img = pcall(function()
-		return Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
-	end)
-	if ok and alive then avatar.Image = img end
-end)
-label({ Position = UDim2.fromOffset(54, 350), Size = UDim2.new(1, -58, 0, 18), Text = LocalPlayer.DisplayName, Font = Enum.Font.GothamBold, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3, Parent = sidebar })
-label({ Position = UDim2.fromOffset(54, 368), Size = UDim2.new(1, -58, 0, 16), Text = "AlzHub User", TextSize = 11, TextColor3 = C.sub, ZIndex = 3, Parent = sidebar })
-
--- ============ TOP BAR ============
-local content = create("Frame", {
-	Position = UDim2.fromOffset(SIDE_W + 1, 0), Size = UDim2.new(1, -(SIDE_W + 1), 1, 0),
-	BackgroundTransparency = 1, ZIndex = 2, Parent = main,
-})
-local topbar = create("Frame", {
-	Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 1, ZIndex = 3, Parent = content,
-})
-create("Frame", { Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 3, Parent = topbar })
-local pageTitle = label({ Position = UDim2.fromOffset(14, 0), Size = UDim2.new(1, -140, 1, 0), Text = "Info", Font = Enum.Font.GothamBold, TextSize = 18, ZIndex = 4, Parent = topbar })
-
-local function topButton(xFromRight, text)
-	local b = create("TextButton", {
-		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -xFromRight, 0.5, 0), Size = UDim2.fromOffset(32, 28),
-		BackgroundColor3 = C.btn, BorderSizePixel = 0, AutoButtonColor = false,
-		Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.text, Text = text, ZIndex = 4, Parent = topbar,
-	}, { corner(7), stroke(C.line) })
-	track(b.MouseEnter:Connect(function() tween(b, 0.12, { BackgroundColor3 = C.select }) end))
-	track(b.MouseLeave:Connect(function() tween(b, 0.12, { BackgroundColor3 = C.btn }) end))
-	return b
-end
-local closeBtn = topButton(10, "X")
-local minBtn = topButton(48, "–")
-local lockBtn = topButton(86, "🔓")
-
--- ============ PAGES ============
-local pages = {}
-local PAGE_X, PAGE_Y = 12, 11
-
-local function newPage()
-	local p = create("Frame", {
-		Position = UDim2.fromOffset(0, 49), Size = UDim2.new(1, 0, 1, -49),
-		BackgroundTransparency = 1, Visible = false, ZIndex = 3, Parent = content,
-	})
-	return p
-end
-
-local function card(parentFrame, x, y, w, h, title, icon)
-	local f = create("Frame", {
-		Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
-		BackgroundColor3 = C.card, BackgroundTransparency = 0.1, BorderSizePixel = 0,
-		ClipsDescendants = true, ZIndex = 4, Parent = parentFrame,
-	}, { corner(8), stroke(C.line) })
-	local hd = create("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.header, BorderSizePixel = 0, ZIndex = 5, Parent = f })
-	create("Frame", { Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 5, Parent = hd })
-	label({ Position = UDim2.fromOffset(8, 0), Size = UDim2.fromOffset(20, 28), Text = icon, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 6, Parent = hd })
-	label({ Position = UDim2.fromOffset(32, 0), Size = UDim2.new(1, -40, 1, 0), Text = title, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 6, Parent = hd })
-	return f
-end
-
-local function toggle(parentFrame, y, text, default, onChange)
-	local row = create("Frame", { Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, ZIndex = 5, Parent = parentFrame })
-	create("Frame", { Position = UDim2.new(0, 6, 1, 0), Size = UDim2.new(1, -12, 0, 1), BackgroundColor3 = C.line, BackgroundTransparency = 0.4, BorderSizePixel = 0, ZIndex = 5, Parent = row })
-	label({ Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -60, 1, 0), Text = text, TextSize = 12, ZIndex = 6, Parent = row })
-	local track_ = create("TextButton", {
-		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(36, 18),
-		Text = "", AutoButtonColor = false, BackgroundColor3 = Color3.fromRGB(45, 45, 52), BorderSizePixel = 0, ZIndex = 6, Parent = row,
-	}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }), stroke(C.line) })
-	local knob = create("Frame", {
-		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 2, 0.5, 0), Size = UDim2.fromOffset(14, 14),
-		BackgroundColor3 = Color3.fromRGB(245, 245, 248), BorderSizePixel = 0, ZIndex = 7, Parent = track_,
-	}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-	local state = default
-	local function render(animated)
-		local tc = state and Color3.fromRGB(215, 215, 222) or Color3.fromRGB(45, 45, 52)
-		local pos = state and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
-		local kc = state and Color3.fromRGB(150, 150, 160) or Color3.fromRGB(245, 245, 248)
-		if animated and settings.animation then
-			tween(track_, 0.15, { BackgroundColor3 = tc })
-			tween(knob, 0.15, { Position = pos, BackgroundColor3 = kc })
-		else
-			track_.BackgroundColor3 = tc
-			knob.Position = pos
-			knob.BackgroundColor3 = kc
-		end
-	end
-	render(false)
-	track(track_.MouseButton1Click:Connect(function()
-		state = not state
-		render(true)
-		onChange(state)
-	end))
-end
-
--- ============ ESP ROLE (controller) ============
-local masterESPOn = false
-local function makeRoleESP(cfg)
-	local self = {}
-	local on = false
-	local entries = {} -- [Player] = {highlight, character}
-	local conn, removing
-
-	local function isRole(text)
-		if type(text) ~= "string" then return false end
-		text = text:lower()
-		for _, k in ipairs(cfg.RoleKeywords) do
-			if text:find(k:lower(), 1, true) then return true end
-		end
-		return false
-	end
-
-	local function matchesRole(player)
-		if player.Team and isRole(player.Team.Name) then return true end
-		local character = player.Character
-		if character and character.Parent and character.Parent ~= workspace
-			and isRole(character.Parent.Name) then
-			return true
-		end
-		for _, attr in ipairs(cfg.AttributeNames) do
-			if isRole(player:GetAttribute(attr)) then return true end
-			if character and isRole(character:GetAttribute(attr)) then return true end
-		end
-		return false
-	end
-
-	local function removeEntry(player)
-		local e = entries[player]
-		if e then
-			e.highlight:Destroy()
-			entries[player] = nil
-		end
-	end
-
-	local function applyTo(player)
-		if player == LocalPlayer then return end
-		local character = player.Character
-		if not character or not character.Parent or not matchesRole(player) then
-			removeEntry(player)
-			return
-		end
-		local e = entries[player]
-		if e and e.character == character then return end
-		removeEntry(player)
-
-		local h = Instance.new("Highlight")
-		h.Adornee = character
-		h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-		h.OutlineColor = cfg.Color
-		h.FillColor = cfg.Color
-		h.FillTransparency = cfg.FillTransparency
-		h.Parent = parent
-		entries[player] = { highlight = h, character = character }
-	end
-
-	local function stop()
-		if conn then conn:Disconnect() conn = nil end
-		if removing then removing:Disconnect() removing = nil end
-		for p in pairs(entries) do removeEntry(p) end
-	end
-
-	local function start()
-		if conn then return end
-		local acc, elapsed, diagnosed = 0, 0, false
-		conn = RunService.Heartbeat:Connect(function(dt)
-			acc += dt
-			elapsed += dt
-			if acc < cfg.RefreshInterval then return end
-			acc = 0
-			local found = false
-			for _, p in ipairs(Players:GetPlayers()) do
-				applyTo(p)
-				if entries[p] then found = true end
-			end
-			if not found and not diagnosed and elapsed >= cfg.DiagnosticDelay then
-				diagnosed = true
-				warn("[" .. cfg.Name .. "ESP] Belum ada " .. cfg.RoleKeywords[1] .. " terdeteksi. Data pemain:")
-				for _, p in ipairs(Players:GetPlayers()) do
-					local c = p.Character
-					print(p.Name, "team=", p.Team and p.Team.Name, "parent=", c and c.Parent and c.Parent.Name)
-				end
-			end
-		end)
-		removing = Players.PlayerRemoving:Connect(removeEntry)
-	end
-
-	function self.refresh()
-		if masterESPOn and on then start() else stop() end
-	end
-	function self.setEnabled(v) on = v self.refresh() end
-	self.stop = stop
-	return self
-end
-
--- ASUMSI: kata kunci dan nama atribut dari skrip asli, belum dicek di game.
-local survivorESP = makeRoleESP({
-	Name = "Survivor",
-	RoleKeywords = {"survivor"},
-	AttributeNames = {"Role", "Team"},
-	Color = Color3.fromRGB(0, 255, 255),
-	FillTransparency = 0.75,
-	RefreshInterval = 0.5,
-	DiagnosticDelay = 8,
-})
-local killerESP = makeRoleESP({
-	Name = "Killer",
-	RoleKeywords = {"killer"},
-	AttributeNames = {"Role", "Team"},
-	Color = Color3.fromRGB(255, 40, 40),
-	FillTransparency = 0.75,
-	RefreshInterval = 0.5,
-	DiagnosticDelay = 8,
-})
-local function setMasterESP(v)
-	masterESPOn = v
-	survivorESP.refresh()
-	killerESP.refresh()
-end
-
--- ============ ESP GENERATOR (controller) ============
-local generatorESP = {}
-do
-	local CONFIG = {
-		-- ASUMSI: nama model dan nama progress belum diverifikasi di game.
-		NameKeywords = {"generator"},
-		ProgressNames = {"Progress", "Percent", "RepairProgress", "Repair"},
-		-- UNSET: nama part mesin. Isi setelah melihat struktur di konsol atau Dex.
-		EngineNames = {},    -- nama persis, contoh: {"Engine"}
-		EngineKeywords = {}, -- potongan nama, contoh: {"engine", "motor"}
-		-- ASUMSI: aura kuning game adalah Highlight; bagian yang disorotnya ikut dikecualikan.
-		AutoDetectGameAura = true,
-		Color = Color3.fromRGB(170, 60, 255),
-		FillTransparency = 0.55,
-		TextColor = Color3.fromRGB(255, 255, 255),
-		UpdateInterval = 0.25,
-		RescanInterval = 1,
-		DiagnosticDelay = 8,
-		HighlightBudget = 31, -- batas Highlight aktif Roblox; ESP lain ikut memakainya
-	}
-
-	local tracked = {} -- [Instance] = {index, highlights, excluded, gui, label}
-	local counter = 0
-	local foreign = {} -- Highlight milik game
-	local foreignConn, addedConn, removingConn, conn
-	local highlightOn, labelsOn = false, false
-
-	local function trackForeign(d)
-		if d:IsA("Highlight") then foreign[d] = true end
-	end
-
-	local function containsKeyword(text, keywords)
-		text = text:lower()
-		for _, k in ipairs(keywords) do
-			if text:find(k:lower(), 1, true) then return true end
-		end
-		return false
-	end
-
-	local function equalsName(text, names)
-		for _, k in ipairs(names) do
-			if text == k:lower() then return true end
-		end
-		return false
-	end
-
-	local function hasTrackedAncestor(inst)
-		local p = inst.Parent
-		while p do
-			if tracked[p] then return true end
-			p = p.Parent
-		end
-		return false
-	end
-
-	local function readProgress(inst)
-		for _, n in ipairs(CONFIG.ProgressNames) do
-			local v = inst:GetAttribute(n)
-			if type(v) == "number" then return v end
-		end
-		for _, n in ipairs(CONFIG.ProgressNames) do
-			local c = inst:FindFirstChild(n, true)
-			if c and (c:IsA("NumberValue") or c:IsA("IntValue")) then return c.Value end
-		end
-		return nil
-	end
-
-	-- ASUMSI: nilai <= 1 dianggap pecahan (x100). Nilai persis 1 dibaca 100%.
-	local function formatProgress(v)
-		if v == nil then return "?" end
-		if v <= 1 then v = v * 100 end
-		return string.format("%d%%", math.clamp(math.floor(v + 0.5), 0, 100))
-	end
-
-	local function anchorPart(inst)
-		if inst:IsA("BasePart") then return inst end
-		if inst:IsA("Model") and inst.PrimaryPart then return inst.PrimaryPart end
-		return inst:FindFirstChildWhichIsA("BasePart", true)
-	end
-
-	local function computeExcluded(gen)
-		local ex = {}
-		if #CONFIG.EngineNames > 0 or #CONFIG.EngineKeywords > 0 then
-			for _, d in ipairs(gen:GetDescendants()) do
-				if d:IsA("BasePart") or d:IsA("Model") then
-					local n = d.Name:lower()
-					if equalsName(n, CONFIG.EngineNames) or containsKeyword(n, CONFIG.EngineKeywords) then
-						ex[d] = true
-					end
-				end
-			end
-		end
-		if CONFIG.AutoDetectGameAura then
-			for h in pairs(foreign) do
-				if not h.Parent then
-					foreign[h] = nil
-				else
-					local t = h.Adornee or h.Parent
-					if t and t ~= gen and t:IsDescendantOf(gen) then ex[t] = true end
-				end
-			end
-		end
-		return ex
-	end
-
-	local function setsEqual(a, b)
-		for k in pairs(a) do if not b[k] then return false end end
-		for k in pairs(b) do if not a[k] then return false end end
-		return true
-	end
-
-	local function containsExcluded(inst, excluded)
-		for ex in pairs(excluded) do
-			if ex:IsDescendantOf(inst) then return true end
-		end
-		return false
-	end
-
-	-- Part yang membungkus mesin tidak disorot sendiri; hanya anak-anaknya yang aman.
-	local function collectSegments(inst, excluded, out)
-		for _, c in ipairs(inst:GetChildren()) do
-			if excluded[c] then
-				-- lewati bagian mesin
-			elseif containsExcluded(c, excluded) then
-				collectSegments(c, excluded, out)
-			elseif c:IsA("BasePart") or c:FindFirstChildWhichIsA("BasePart", true) then
-				out[#out + 1] = c
-			end
-		end
-	end
-
-	local function makeHighlight(adornee)
-		local h = Instance.new("Highlight")
-		h.Adornee = adornee
-		h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-		h.OutlineColor = CONFIG.Color
-		h.FillColor = CONFIG.Color
-		h.FillTransparency = CONFIG.FillTransparency
-		h.Parent = parent
-		return h
-	end
-
-	local function destroyHighlights(e)
-		for _, h in ipairs(e.highlights) do h:Destroy() end
-		e.highlights = {}
-	end
-
-	local function rebuild(gen, e, excluded)
-		destroyHighlights(e)
-		e.excluded = excluded
-		if next(excluded) == nil then
-			e.highlights[1] = makeHighlight(gen)
-		else
-			local segs = {}
-			collectSegments(gen, excluded, segs)
-			for _, s in ipairs(segs) do
-				e.highlights[#e.highlights + 1] = makeHighlight(s)
-			end
-		end
-	end
-
-	local function untrack(inst)
-		local e = tracked[inst]
-		if e then
-			destroyHighlights(e)
-			e.gui:Destroy()
-			tracked[inst] = nil
-		end
-	end
-
-	local function consider(inst)
-		if tracked[inst] then return end
-		if not (inst:IsA("Model") or inst:IsA("BasePart")) then return end
-		if not containsKeyword(inst.Name, CONFIG.NameKeywords) then return end
-		if hasTrackedAncestor(inst) then return end
-		if Players:GetPlayerFromCharacter(inst) then return end
-
-		counter += 1
-		local gui = Instance.new("BillboardGui")
-		gui.AlwaysOnTop = true
-		gui.Size = UDim2.fromOffset(120, 24)
-		gui.StudsOffset = Vector3.new(0, 3, 0)
-		gui.Adornee = anchorPart(inst)
-		gui.Enabled = labelsOn
-		gui.Parent = parent
-
-		local lbl = Instance.new("TextLabel")
-		lbl.BackgroundTransparency = 1
-		lbl.Size = UDim2.fromScale(1, 1)
-		lbl.Font = Enum.Font.GothamBold
-		lbl.TextSize = 14
-		lbl.TextColor3 = CONFIG.TextColor
-		lbl.TextStrokeTransparency = 0.3
-		lbl.Text = "GEN" .. counter
-		lbl.Parent = gui
-
-		local e = { index = counter, highlights = {}, excluded = {}, gui = gui, label = lbl }
-		tracked[inst] = e
-		if highlightOn then rebuild(inst, e, computeExcluded(inst)) end
-	end
-
-	local function printTree(inst, depth, lines)
-		if lines.n >= 80 or depth > 4 then return end
-		lines.n += 1
-		print(string.rep("  ", depth) .. inst.ClassName .. " " .. inst.Name)
-		for _, c in ipairs(inst:GetChildren()) do printTree(c, depth + 1, lines) end
-	end
-
-	local function stop()
-		if conn then conn:Disconnect() conn = nil end
-		if addedConn then addedConn:Disconnect() addedConn = nil end
-		if removingConn then removingConn:Disconnect() removingConn = nil end
-		if foreignConn then foreignConn:Disconnect() foreignConn = nil end
-		for inst in pairs(tracked) do untrack(inst) end
-		foreign = {}
-		counter = 0
-	end
-
-	local function start()
-		if conn then return end
-		for _, d in ipairs(workspace:GetDescendants()) do trackForeign(d) end
-		foreignConn = workspace.DescendantAdded:Connect(trackForeign)
-		for _, d in ipairs(workspace:GetDescendants()) do consider(d) end
-		addedConn = workspace.DescendantAdded:Connect(consider)
-		removingConn = workspace.DescendantRemoving:Connect(untrack)
-
-		local acc, rescan, elapsed = 0, 0, 0
-		local diagnosed, budgetWarned = false, false
-		conn = RunService.Heartbeat:Connect(function(dt)
-			acc += dt
-			rescan += dt
-			elapsed += dt
-			if acc < CONFIG.UpdateInterval then return end
-			acc = 0
-			local doRescan = rescan >= CONFIG.RescanInterval
-			if doRescan then rescan = 0 end
-
-			local count, total, anyExcluded = 0, 0, false
-			for inst, e in pairs(tracked) do
-				count += 1
-				if not inst:IsDescendantOf(workspace) then
-					untrack(inst)
-				else
-					if highlightOn then
-						local stale = false
-						for _, h in ipairs(e.highlights) do
-							if not h.Adornee or not h.Adornee:IsDescendantOf(workspace) then stale = true break end
-						end
-						if doRescan or stale then
-							local ex = computeExcluded(inst)
-							if stale or not setsEqual(ex, e.excluded) then rebuild(inst, e, ex) end
-						end
-						if next(e.excluded) ~= nil then anyExcluded = true end
-						total += #e.highlights
-					end
-					if labelsOn then
-						if not e.gui.Adornee or not e.gui.Adornee:IsDescendantOf(workspace) then
-							e.gui.Adornee = anchorPart(inst)
-						end
-						e.label.Text = string.format("GEN%d | %s", e.index, formatProgress(readProgress(inst)))
-					end
-				end
-			end
-
-			if not budgetWarned and total > CONFIG.HighlightBudget then
-				budgetWarned = true
-				warn(("[GenESP] %d Highlight dipakai generator; batas Roblox sekitar %d."):format(total, CONFIG.HighlightBudget))
-			end
-
-			if not diagnosed and elapsed >= CONFIG.DiagnosticDelay then
-				if count == 0 then
-					diagnosed = true
-					warn("[GenESP] Tidak ada generator ditemukan. Anak langsung workspace:")
-					for _, c in ipairs(workspace:GetChildren()) do
-						print(c.ClassName, c.Name, #c:GetChildren())
-					end
-				elseif highlightOn and not anyExcluded then
-					diagnosed = true
-					warn("[GenESP] Part mesin belum terdeteksi, seluruh generator disorot. Struktur satu generator:")
-					for inst in pairs(tracked) do
-						printTree(inst, 0, { n = 0 })
-						break
-					end
-				end
-			end
-		end)
-	end
-
-	local function ensureRunning()
-		if highlightOn or labelsOn then start() else stop() end
-	end
-
-	function generatorESP.setHighlight(v)
-		local wasRunning = conn ~= nil
-		highlightOn = v
-		ensureRunning()
-		if wasRunning then
-			for inst, e in pairs(tracked) do
-				if v then
-					rebuild(inst, e, computeExcluded(inst))
-				else
-					destroyHighlights(e)
-					e.excluded = {}
-				end
-			end
-		end
-	end
-
-	function generatorESP.setLabels(v)
-		labelsOn = v
-		ensureRunning()
-		for _, e in pairs(tracked) do e.gui.Enabled = v end
-	end
-
-	generatorESP.stop = stop
-end
-
--- ---- Page: Info ----
-local infoPage = newPage()
-pages["Info"] = infoPage
-
-local community = card(infoPage, PAGE_X, PAGE_Y, 300, 205, "Community", "👥")
-local banner = create("Frame", {
-	Position = UDim2.fromOffset(6, 34), Size = UDim2.new(1, -12, 0, 112),
-	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 5, Parent = community,
-}, { corner(8), stroke(C.line) })
-create("ImageLabel", {
-	Position = UDim2.fromScale(0, 0), Size = UDim2.fromScale(1, 1),
-	BackgroundTransparency = 1, Image = BANNER, ScaleType = BANNER_SCALE, ZIndex = 6, Parent = banner,
-}, { corner(8) })
-create("Frame", {
-	AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 36),
-	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.4, BorderSizePixel = 0, ZIndex = 7, Parent = banner,
-})
-label({ Position = UDim2.fromOffset(0, 76), Size = UDim2.new(1, 0, 0, 16), Text = "VERSION : " .. VERSION, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 8, Parent = banner })
-label({
-	Position = UDim2.fromOffset(0, 92), Size = UDim2.new(1, 0, 0, 16),
-	Text = 'STATUS : <font color="rgb(40,220,80)">' .. STATUS .. "</font>",
-	RichText = true, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 8, Parent = banner,
-})
-
-local toastLabel = label({
-	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.fromOffset(0, 0), Text = "", Visible = false, Parent = gui,
-})
-local function linkButton(x, text, icon, link)
-	local b = create("TextButton", {
-		Position = UDim2.fromOffset(x, 152), Size = UDim2.fromOffset(134, 26),
-		BackgroundColor3 = C.btn, BorderSizePixel = 0, AutoButtonColor = false, Text = "", ZIndex = 5, Parent = community,
-	}, { corner(7), stroke(C.line) })
-	label({ Position = UDim2.fromOffset(8, 0), Size = UDim2.fromOffset(20, 26), Text = icon, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 6, Parent = b })
-	local t = label({ Position = UDim2.fromOffset(30, 0), Size = UDim2.new(1, -34, 1, 0), Text = text, Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 6, Parent = b })
-	track(b.MouseEnter:Connect(function() tween(b, 0.12, { BackgroundColor3 = C.select }) end))
-	track(b.MouseLeave:Connect(function() tween(b, 0.12, { BackgroundColor3 = C.btn }) end))
-	track(b.MouseButton1Click:Connect(function()
-		local ok = copy(link)
-		local old_ = t.Text
-		t.Text = ok and "LINK DISALIN!" or "LINK BELUM DIISI"
-		task.delay(1.2, function() if alive then t.Text = old_ end end)
-	end))
-end
-linkButton(6, "DISCORD ALZ HUB", "💬", DISCORD_LINK)
-linkButton(6 + 134 + 6, "CHANNEL ALZ HUB", "▶", CHANNEL_LINK)
-toastLabel:Destroy()
-
-label({ Position = UDim2.fromOffset(0, 184), Size = UDim2.new(1, 0, 0, 16), Text = "Terima kasih sudah menggunakan AlzHub!", TextSize = 11, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 5, Parent = community })
-create("Frame", { Position = UDim2.fromOffset(8, 192), Size = UDim2.fromOffset(26, 1), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 5, Parent = community })
-create("Frame", { Position = UDim2.new(1, -34, 0, 192), Size = UDim2.fromOffset(26, 1), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 5, Parent = community })
-
--- Info Detail
-local detail = card(infoPage, 322, PAGE_Y, 195, 100, "Info Detail", "⌄")
-local function detailRow(y, icon, name)
-	label({ Position = UDim2.fromOffset(10, y), Size = UDim2.fromOffset(20, 24), Text = icon, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 6, Parent = detail })
-	label({ Position = UDim2.fromOffset(36, y), Size = UDim2.fromOffset(80, 24), Text = name, TextSize = 12, ZIndex = 6, Parent = detail })
-	return label({ Position = UDim2.new(1, -90, 0, y), Size = UDim2.fromOffset(80, 24), Text = "", TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 6, Parent = detail })
-end
-local playerValue = detailRow(30, "👥", "Pemain")
-local pingValue = detailRow(54, "📶", "Ping")
-local timeValue = detailRow(78, "🕒", "Durasi")
-
--- Pengaturan Cepat
-local quick = card(infoPage, 322, PAGE_Y + 108, 195, 100, "Pengaturan Cepat", "⌄")
-local quickBody = create("Frame", { Position = UDim2.fromOffset(0, 28), Size = UDim2.new(1, 0, 1, -28), BackgroundTransparency = 1, ZIndex = 5, Parent = quick })
-
-local function applyScale(animated)
-	local target = baseScale()
-	if animated and settings.animation then
-		tween(scaleObj, 0.18, { Scale = target })
-	else
-		scaleObj.Scale = target
-	end
-end
-
-toggle(quickBody, 0, "Mode Ringkas", false, function(v)
-	settings.compact = v
-	applyScale(true)
-end)
-toggle(quickBody, 24, "Animasi Menu", true, function(v)
-	settings.animation = v
-end)
-
--- slider Transparansi
-do
-	local row = create("Frame", { Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, ZIndex = 5, Parent = quickBody })
-	label({ Position = UDim2.fromOffset(10, 0), Size = UDim2.fromOffset(74, 24), Text = "Transparansi", TextSize = 12, ZIndex = 6, Parent = row })
-	local valueText = label({ Position = UDim2.new(1, -40, 0, 0), Size = UDim2.fromOffset(32, 24), Text = "0%", TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 6, Parent = row })
-	local bar = create("Frame", {
-		Position = UDim2.fromOffset(88, 10), Size = UDim2.new(1, -88 - 46, 0, 4),
-		BackgroundColor3 = Color3.fromRGB(45, 45, 52), BorderSizePixel = 0, ZIndex = 6, Parent = row,
-	}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-	local fill = create("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.fromRGB(215, 215, 222), BorderSizePixel = 0, ZIndex = 7, Parent = bar }, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-	local knob = create("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(14, 14),
-		BackgroundColor3 = Color3.fromRGB(245, 245, 248), BorderSizePixel = 0, ZIndex = 8, Parent = bar,
-	}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }), stroke(Color3.fromRGB(90, 90, 100)) })
-	local hit = create("TextButton", { Position = UDim2.fromOffset(-6, -8), Size = UDim2.new(1, 12, 1, 16), BackgroundTransparency = 1, Text = "", ZIndex = 9, Parent = bar })
-
-	local function setValue(alpha)
-		alpha = math.clamp(alpha, 0, 1)
-		fill.Size = UDim2.fromScale(alpha, 1)
-		knob.Position = UDim2.new(alpha, 0, 0.5, 0)
-		local pct = math.floor(alpha * 100 + 0.5)
-		valueText.Text = pct .. "%"
-		settings.transparency = pct
-		main.BackgroundTransparency = alpha * 0.9
-		bgImage.ImageTransparency = 0.82 + alpha * 0.18
-		sidebar.BackgroundTransparency = 0.15 + alpha * 0.85
-	end
-	setValue(0)
-
-	local dragging = false
-	local function update(input)
-		local w = bar.AbsoluteSize.X
-		if w <= 0 then return end
-		setValue((input.Position.X - bar.AbsolutePosition.X) / w)
-	end
-	track(hit.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			update(input)
-		end
-	end))
-	track(UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-			update(input)
-		end
-	end))
-	track(UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-		end
-	end))
-end
-
--- Tentang AlzHub
-local about = card(infoPage, PAGE_X, PAGE_Y + 218, 505, 96, "Tentang AlzHub", "ℹ")
-label({
-	Position = UDim2.fromOffset(12, 34), Size = UDim2.new(1, -24, 0, 34),
-	Text = "AlzHub adalah UI Script sederhana dengan desain modern untuk pengalaman bermain Roblox yang lebih nyaman.",
-	TextSize = 12, TextColor3 = C.sub, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 5, Parent = about,
-})
-label({ Position = UDim2.new(0.5, -70, 0, 72), Size = UDim2.fromOffset(140, 16), Text = "<i>Enjoy Your Game!</i>", RichText = true, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 5, Parent = about })
-create("Frame", { Position = UDim2.fromOffset(12, 80), Size = UDim2.new(0.5, -90, 0, 1), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 5, Parent = about })
-create("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 80), Size = UDim2.new(0.5, -90, 0, 1), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 5, Parent = about })
-
--- ---- Halaman lain (kosong, UI saja) ----
-local TABS = {
-	{ "Info", "ℹ" },
-	{ "Exclusive", "🏠" },
-	{ "Survivor", "👤" },
-	{ "Killer", "⚔" },
-	{ "ESP", "🎯" },
-	{ "Match Info", "📋" },
-	{ "Config", "⚙" },
+local container = Instance.new("Folder")
+container.Name = "NameEspTags"
+container.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local controlGui = Instance.new("ScreenGui")
+controlGui.Name = "NameEspControl"
+controlGui.ResetOnSpawn = false
+controlGui.Parent = LocalPlayer.PlayerGui
+
+local toggleButton = Instance.new("TextButton")
+toggleButton.Size = UDim2.fromOffset(110, 32)
+toggleButton.Position = UDim2.new(0, 20, 0.5, 0)
+toggleButton.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleButton.Font = Enum.Font.GothamMedium
+toggleButton.TextSize = 14
+toggleButton.Parent = controlGui
+Instance.new("UICorner", toggleButton).CornerRadius = UDim.new(0, 6)
+
+type Tag = {
+	gui: BillboardGui,
+	label: TextLabel,
+	head: BasePart,
+	player: Player,
 }
-for _, t in ipairs(TABS) do
-	if t[1] ~= "Info" and t[1] ~= "ESP" then
-		local p = newPage()
-		pages[t[1]] = p
-		local c = card(p, PAGE_X, PAGE_Y, 505, 70, t[1], t[2])
-		label({ Position = UDim2.fromOffset(12, 34), Size = UDim2.new(1, -24, 0, 28), Text = "Halaman " .. t[1] .. " masih kosong (UI saja, belum ada fitur).", TextSize = 12, TextColor3 = C.sub, ZIndex = 5, Parent = c })
+
+local tags: { [Player]: Tag } = {}
+local playerConnections: { [Player]: { RBXScriptConnection } } = {}
+local enabled = CONFIG.StartEnabled
+
+local function displayText(player: Player, distance: number?): string
+	local name = CONFIG.UseDisplayName and player.DisplayName or player.Name
+	if CONFIG.ShowDistance and distance then
+		return string.format("%s [%dm]", name, math.floor(distance + 0.5))
+	end
+	return name
+end
+
+local function removeTag(player: Player)
+	local tag = tags[player]
+	if tag then
+		tag.gui:Destroy()
+		tags[player] = nil
 	end
 end
 
--- ---- Page: ESP ----
-local espPage = newPage()
-pages["ESP"] = espPage
-local espPlayers = card(espPage, PAGE_X, PAGE_Y, 247, 114, "ESP Players", "🎯")
-local espBody = create("Frame", { Position = UDim2.fromOffset(0, 28), Size = UDim2.new(1, 0, 1, -28), BackgroundTransparency = 1, ZIndex = 5, Parent = espPlayers })
-toggle(espBody, 0, "Enable Esp", false, function(v) setMasterESP(v) end)
-toggle(espBody, 24, "Esp Survivor", false, function(v) survivorESP.setEnabled(v) end)
-toggle(espBody, 48, "Esp Killer", false, function(v) killerESP.setEnabled(v) end)
+local function createTag(player: Player, head: BasePart)
+	removeTag(player)
 
-local espMaps = card(espPage, PAGE_X + 247 + 10, PAGE_Y, 248, 114, "ESP Maps", "🗺")
-local mapsBody = create("Frame", { Position = UDim2.fromOffset(0, 28), Size = UDim2.new(1, 0, 1, -28), BackgroundTransparency = 1, ZIndex = 5, Parent = espMaps })
-toggle(mapsBody, 0, "Generator", false, function(v) generatorESP.setHighlight(v) end)
-toggle(mapsBody, 24, "Gen Numbres & Progres", false, function(v) generatorESP.setLabels(v) end)
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "NameTag_" .. player.UserId
+	gui.Adornee = head
+	gui.AlwaysOnTop = true
+	gui.Size = UDim2.fromOffset(220, 24)
+	gui.StudsOffset = Vector3.new(0, CONFIG.HeightOffset, 0)
+	gui.Enabled = enabled
+	gui.Parent = container
 
--- ============ TAB BUTTONS ============
-local tabButtons = {}
-local currentTab = nil
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = CONFIG.TextSize
+	label.TextColor3 = (CONFIG.UseTeamColor and player.Team) and player.TeamColor.Color or CONFIG.TextColor
+	label.TextStrokeTransparency = 0.4
+	label.Text = displayText(player, nil)
+	label.Parent = gui
 
-local function selectTab(name)
-	if currentTab == name then return end
-	currentTab = name
-	pageTitle.Text = name
-	for n, tb in pairs(tabButtons) do
-		local on = (n == name)
-		local goal = { BackgroundTransparency = on and 0 or 1 }
-		if settings.animation then tween(tb.btn, 0.15, goal) else tb.btn.BackgroundTransparency = goal.BackgroundTransparency end
-		tb.bar.Visible = on
-		tb.name.TextColor3 = on and C.text or C.sub
-		tb.icon.TextColor3 = on and C.text or C.sub
+	tags[player] = { gui = gui, label = label, head = head, player = player }
+end
+
+local function trackPlayer(player: Player)
+	if player == LocalPlayer then
+		return
 	end
-	for n, p in pairs(pages) do
-		if n == name then
-			p.Visible = true
-			if settings.animation then
-				p.Position = UDim2.fromOffset(0, 57)
-				tween(p, 0.18, { Position = UDim2.fromOffset(0, 49) })
-			else
-				p.Position = UDim2.fromOffset(0, 49)
+
+	local connections = {}
+	playerConnections[player] = connections
+
+	local function onCharacter(character: Model)
+		removeTag(player)
+		local head = character:WaitForChild("Head", 10)
+		if head and head:IsA("BasePart") and character.Parent then
+			createTag(player, head)
+		end
+	end
+
+	table.insert(connections, player.CharacterAdded:Connect(onCharacter))
+	table.insert(connections, player.CharacterRemoving:Connect(function()
+		removeTag(player)
+	end))
+
+	if player.Character then
+		task.spawn(onCharacter, player.Character)
+	end
+end
+
+local function untrackPlayer(player: Player)
+	removeTag(player)
+	local connections = playerConnections[player]
+	if connections then
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		playerConnections[player] = nil
+	end
+end
+
+local function refreshButton()
+	toggleButton.Text = enabled and "Name ESP: ON" or "Name ESP: OFF"
+end
+
+local function setEnabled(value: boolean)
+	enabled = value
+	for _, tag in tags do
+		tag.gui.Enabled = value
+	end
+	refreshButton()
+end
+
+-- Update jarak dan sembunyikan tag di luar MaxDistance
+local elapsed = 0
+local updateConnection = RunService.Heartbeat:Connect(function(dt)
+	elapsed += dt
+	if elapsed < CONFIG.UpdateInterval then
+		return
+	end
+	elapsed = 0
+
+	if not enabled then
+		return
+	end
+
+	local myCharacter = LocalPlayer.Character
+	local myRoot = myCharacter and myCharacter:FindFirstChild("HumanoidRootPart")
+
+	for player, tag in tags do
+		if not tag.head.Parent then
+			removeTag(player)
+		else
+			local distance = myRoot and (tag.head.Position - myRoot.Position).Magnitude or nil
+			tag.gui.Enabled = distance == nil or distance <= CONFIG.MaxDistance
+			tag.label.Text = displayText(player, distance)
+			if CONFIG.UseTeamColor and player.Team then
+				tag.label.TextColor3 = player.TeamColor.Color
 			end
-		else
-			p.Visible = false
 		end
-	end
-end
-
-for i, t in ipairs(TABS) do
-	local btn = create("TextButton", {
-		Position = UDim2.fromOffset(10, (i - 1) * 33), Size = UDim2.new(1, -20, 0, 30),
-		BackgroundColor3 = C.select, BackgroundTransparency = 1, BorderSizePixel = 0,
-		AutoButtonColor = false, Text = "", ZIndex = 4, Parent = tabHolder,
-	}, { corner(7) })
-	local bar = create("Frame", { Position = UDim2.fromOffset(-10, 4), Size = UDim2.fromOffset(3, 22), BackgroundColor3 = C.text, BorderSizePixel = 0, Visible = false, ZIndex = 5, Parent = btn }, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-	local icon = label({ Position = UDim2.fromOffset(8, 0), Size = UDim2.fromOffset(22, 30), Text = t[2], TextSize = 14, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 5, Parent = btn })
-	local nm = label({ Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -40, 1, 0), Text = t[1], Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = C.sub, ZIndex = 5, Parent = btn })
-	tabButtons[t[1]] = { btn = btn, bar = bar, icon = icon, name = nm, order = i }
-	track(btn.MouseButton1Click:Connect(function() selectTab(t[1]) end))
-end
-
--- search filter
-local function applySearch()
-	local q = string.lower(searchInput.Text)
-	local row = 0
-	for _, t in ipairs(TABS) do
-		local tb = tabButtons[t[1]]
-		local show = (q == "") or (string.find(string.lower(t[1]), q, 1, true) ~= nil)
-		tb.btn.Visible = show
-		if show then
-			tb.btn.Position = UDim2.fromOffset(10, row * 33)
-			row = row + 1
-		end
-	end
-end
-track(searchInput:GetPropertyChangedSignal("Text"):Connect(applySearch))
-
--- ============ FLOATING LOGO BUTTON ============
-local floatBtn = create("ImageButton", {
-	AnchorPoint = Vector2.new(0, 0), Position = UDim2.new(0, 10, 0.5, -19), Size = UDim2.fromOffset(38, 38),
-	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, AutoButtonColor = false,
-	Image = "", ZIndex = 20, Parent = gui,
-}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }), stroke(C.text, 2) })
-create("ImageLabel", { Position = UDim2.fromScale(0, 0), Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = LOGO, ScaleType = Enum.ScaleType.Crop, ZIndex = 21, Parent = floatBtn }, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-
--- ============ OPEN / CLOSE ============
-local visible = true
-local function setVisible(v)
-	visible = v
-	if v then
-		main.Visible = true
-		if settings.animation then
-			scaleObj.Scale = baseScale() * 0.9
-			tween(scaleObj, 0.2, { Scale = baseScale() })
-		else
-			scaleObj.Scale = baseScale()
-		end
-	else
-		if settings.animation then
-			local tw = tween(scaleObj, 0.15, { Scale = baseScale() * 0.9 })
-			tw.Completed:Connect(function() if not visible then main.Visible = false end end)
-		else
-			main.Visible = false
-		end
-	end
-end
-local floatMoved = false
-track(floatBtn.MouseButton1Click:Connect(function()
-	if floatMoved then return end
-	setVisible(not visible)
-end))
-track(minBtn.MouseButton1Click:Connect(function() setVisible(false) end))
-
-local function destroyAll()
-	alive = false
-	survivorESP.stop()
-	killerESP.stop()
-	generatorESP.stop()
-	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-	gui:Destroy()
-end
-track(closeBtn.MouseButton1Click:Connect(destroyAll))
-
--- ============ DRAG + LOCK ============
-local locked = false
-track(lockBtn.MouseButton1Click:Connect(function()
-	locked = not locked
-	lockBtn.Text = locked and "🔒" or "🔓"
-end))
-
-do
-	local dragging, startPos, startMain
-	track(topbar.InputBegan:Connect(function(input)
-		if locked then return end
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			startPos = input.Position
-			startMain = main.Position
-		end
-	end))
-	track(UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-			local d = (input.Position - startPos) / scaleObj.Scale
-			main.Position = UDim2.new(startMain.X.Scale, startMain.X.Offset + d.X, startMain.Y.Scale, startMain.Y.Offset + d.Y)
-		end
-	end))
-	track(UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-		end
-	end))
-end
-
--- drag tombol logo bulat (ikut terkunci saat gembok aktif)
-do
-	local dragging, startMouse, startPos = false, nil, nil
-	local function isPointer(input)
-		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
-	end
-	track(floatBtn.InputBegan:Connect(function(input)
-		if not isPointer(input) then return end
-		floatMoved = false
-		if locked then return end
-		dragging = true
-		startMouse = input.Position
-		startPos = floatBtn.AbsolutePosition - gui.AbsolutePosition
-	end))
-	track(UserInputService.InputChanged:Connect(function(input)
-		if not dragging then return end
-		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
-		if locked then dragging = false return end
-		local d = input.Position - startMouse
-		if d.Magnitude > 6 then floatMoved = true end
-		if floatMoved then
-			local vp = gui.AbsoluteSize
-			local sz = floatBtn.AbsoluteSize
-			local x = math.clamp(startPos.X + d.X, 0, math.max(0, vp.X - sz.X))
-			local y = math.clamp(startPos.Y + d.Y, 0, math.max(0, vp.Y - sz.Y))
-			floatBtn.Position = UDim2.fromOffset(x, y)
-		end
-	end))
-	track(UserInputService.InputEnded:Connect(function(input)
-		if isPointer(input) then dragging = false end
-	end))
-end
-
--- ============ INFO DETAIL UPDATER ============
-local startTime = os.clock()
-task.spawn(function()
-	while alive do
-		playerValue.Text = tostring(#Players:GetPlayers())
-		local ok, ping = pcall(function()
-			return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
-		end)
-		pingValue.Text = (ok and ping) and (math.floor(ping + 0.5) .. " ms") or "- ms"
-		local s = math.floor(os.clock() - startTime)
-		timeValue.Text = string.format("%02d:%02d", math.floor(s / 60) % 100, s % 60)
-		task.wait(1)
 	end
 end)
 
-track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() scaleObj.Scale = baseScale() end))
+toggleButton.MouseButton1Click:Connect(function()
+	setEnabled(not enabled)
+end)
 
--- ============ START ============
-scaleObj.Scale = baseScale()
-selectTab("Info")
-setVisible(true)
+local inputConnection = UserInputService.InputBegan:Connect(function(input, processed)
+	if not processed and input.KeyCode == CONFIG.ToggleKey then
+		setEnabled(not enabled)
+	end
+end)
+
+local addedConnection = Players.PlayerAdded:Connect(trackPlayer)
+local removingConnection = Players.PlayerRemoving:Connect(untrackPlayer)
+
+for _, player in Players:GetPlayers() do
+	trackPlayer(player)
 end
+refreshButton()
+
+controlGui.Destroying:Connect(function()
+	updateConnection:Disconnect()
+	inputConnection:Disconnect()
+	addedConnection:Disconnect()
+	removingConnection:Disconnect()
+	for player in playerConnections do
+		untrackPlayer(player)
+	end
+	container:Destroy()
+end)
