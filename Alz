@@ -1,317 +1,208 @@
--- executor (delta / arceus): execute langsung, jangan taruh di StarterPlayerScripts
+-- auto-execute ESP: blue = survivor, red = killer
+-- tempatin di folder Auto Execute executor lu (Delta/Codex/Hydrogen/KRNL mobile)
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
-local CoreGui = game:GetService("CoreGui")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
 
-local CFG = {
-	DEPTH = 9,                 -- stud di bawah permukaan
-	CAM_UP = 6,                -- kamera di atas permukaan saat underground
-	RAY_UP = 150,
-	RAY_DOWN = 300,
-	KEY_UNDER = Enum.KeyCode.F6,
-	KEY_OUTLINE = Enum.KeyCode.F7,
-	KEY_FLY = Enum.KeyCode.F8,
-	OUTLINE_COLOR = Color3.fromRGB(0, 255, 140),
-	FILL_ON = 0.7,
-	FLY_SPEED = 65,            -- stud/detik
-	FLY_ACCEL = 14,            -- makin gede makin responsif
-}
+local ENABLED = true
+local BOX_PADDING = 4
+local FONT_SIZE = 14
+local TEXT_FONT = "UI"
 
-local lp = Players.LocalPlayer
-local cam = workspace.CurrentCamera
-local underOn, outlineOn = false, true
-local flyOn = false
-local char, hum, root, hl
-local origCollide = {}
-local flyAtt, flyLV
-local flyVel = Vector3.zero
-local refresh = function() end
+-- FILL: sesuaikan nama team/folder di game lu kalau beda
+-- default tebak: killer = team "Killer", survivor = team "Survivor"
+local KILLER_TEAM_NAME = "Killer"
+local SURVIVOR_TEAM_NAME = "Survivor"
 
-local rp = RaycastParams.new()
-rp.FilterType = Enum.RaycastFilterType.Exclude
-
-local function surfaceY(pos)
-	local hit = workspace:Raycast(
-		pos + Vector3.new(0, CFG.RAY_UP, 0),
-		Vector3.new(0, -CFG.RAY_DOWN, 0),
-		rp
-	)
-	return hit and hit.Position.Y or pos.Y
+local function getDrawing(name)
+    if Drawing and Drawing.new then
+        return Drawing.new(name)
+    elseif syn and syn.drawing then
+        return syn.drawing.new(name)
+    end
+    return nil
 end
 
-local function setCollide(on)
-	if not char then return end
-	for _, p in ipairs(char:GetDescendants()) do
-		if p:IsA("BasePart") then
-			if on then
-				if origCollide[p] == nil then origCollide[p] = p.CanCollide end
-				p.CanCollide = false
-			elseif origCollide[p] ~= nil then
-				p.CanCollide = origCollide[p]
-			end
-		end
-	end
-	if not on then origCollide = {} end
+local espStore = {} -- [player] = {box, outline, label, healthBar}
+
+local function createESP(player)
+    local box = getDrawing("Square")
+    local outline = getDrawing("Square")
+    local label = getDrawing("Text")
+    if not box then return end
+
+    box.Thickness = 2
+    box.Filled = false
+    box.Transparency = 1
+    box.Visible = false
+
+    outline.Thickness = 4
+    outline.Filled = false
+    outline.Color = Color3.fromRGB(0, 0, 0)
+    outline.Transparency = 1
+    outline.Visible = false
+
+    label.Size = FONT_SIZE
+    label.Center = true
+    label.Outline = true
+    label.OutlineColor = Color3.fromRGB(0, 0, 0)
+    label.Visible = false
+
+    espStore[player] = {
+        box = box,
+        outline = outline,
+        label = label,
+        isKiller = false,
+    }
 end
 
-local function applyOutline()
-	if not hl then return end
-	hl.OutlineTransparency = outlineOn and 0 or 1
-	hl.FillTransparency = outlineOn and CFG.FILL_ON or 1
+local function destroyESP(player)
+    local e = espStore[player]
+    if e then
+        if e.box then e.box:Remove() end
+        if e.outline then e.outline:Remove() end
+        if e.label then e.label:Remove() end
+        espStore[player] = nil
+    end
 end
 
-local function makeHighlight()
-	if hl then hl:Destroy() end
-	hl = Instance.new("Highlight")
-	hl.Name = "LocalOutline"
-	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-	hl.OutlineColor = CFG.OUTLINE_COLOR
-	hl.FillColor = CFG.OUTLINE_COLOR
-	hl.Adornee = char
-	hl.Parent = char
-	applyOutline()
+local function getCharacter(player)
+    local char = player.Character
+    if not char then return nil end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not humanoid or humanoid.Health <= 0 then return nil end
+    return char, hrp, humanoid
 end
 
-local function setUnder(on)
-	if on == underOn then return end
-	underOn = on
-	setCollide(on)
-	if not on and root and hum then
-		local p = root.Position
-		root.CFrame = CFrame.new(p.X, surfaceY(p) + 3, p.Z)
-		cam.CameraType = Enum.CameraType.Custom
-		cam.CameraSubject = hum
-	end
+local function isKiller(player)
+    if not player or not player.Parent then return false end
+    local team = player.Team
+    if team and team.Name == KILLER_TEAM_NAME then return true end
+    -- fallback: cek attribute / teamcolor kalau team belum di-assign
+    local char = player.Character
+    if char then
+        local attr = char:GetAttribute("Role") or char:GetAttribute("Team")
+        if attr and tostring(attr):lower():find("killer") then return true end
+    end
+    return false
 end
 
-local function startFly()
-	if not (root and hum) or hum.Health <= 0 then return end
-	if underOn then setUnder(false) end
-	flyAtt = Instance.new("Attachment")
-	flyAtt.Name = "FlyAtt"
-	flyAtt.Parent = root
-	flyLV = Instance.new("LinearVelocity")
-	flyLV.Name = "FlyLV"
-	flyLV.Attachment0 = flyAtt
-	flyLV.RelativeTo = Enum.ActuatorRelativeTo.World
-	flyLV.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
-	flyLV.MaxForce = math.huge
-	flyLV.VectorVelocity = Vector3.zero
-	flyLV.Parent = root
-	flyVel = root.AssemblyLinearVelocity
-	hum.PlatformStand = true
-	flyOn = true
+local function worldToScreen(camera, vec3)
+    local screen = camera:WorldToViewportPoint(vec3)
+    return Vector2.new(screen.X, screen.Y), screen.Z > 0
 end
 
-local function stopFly()
-	flyOn = false
-	if flyLV then flyLV:Destroy() flyLV = nil end
-	if flyAtt then flyAtt:Destroy() flyAtt = nil end
-	flyVel = Vector3.zero
-	if hum then
-		hum.PlatformStand = false
-		hum:ChangeState(Enum.HumanoidStateType.Freefall)
-	end
+local function getBoxFromCharacter(camera, char, hrp)
+    local head = char:FindFirstChild("Head")
+    local root = hrp
+    if not head then return nil end
+
+    local headScreen, headVisible = worldToScreen(camera, head.Position + Vector3.new(0, head.Size.Y / 2, 0))
+    local rootScreen, rootVisible = worldToScreen(camera, root.Position - Vector3.new(0, 3, 0))
+
+    if not headVisible or not rootVisible then return nil end
+
+    local height = math.abs(rootScreen.Y - headScreen.Y)
+    if height < 5 then return nil end
+
+    local width = height * 0.55
+    local centerX = (headScreen.X + rootScreen.X) / 2
+    local topLeft = Vector2.new(centerX - width / 2, headScreen.Y)
+    local bottomRight = Vector2.new(centerX + width / 2, headScreen.Y + height)
+
+    return topLeft, bottomRight
 end
 
--- server ngecek kecepatan. fly gampang kedeteksi, pakai alt
-RunService.Heartbeat:Connect(function()
-	if not (underOn and root and hum and hum.Health > 0) then return end
-	local _, yaw = root.CFrame:ToOrientation()
-	local step = hum.MoveDirection * hum.WalkSpeed * (1 / 60)
-	local p = root.Position + Vector3.new(step.X, 0, step.Z)
-	local y = surfaceY(p) - CFG.DEPTH
-	root.CFrame = CFrame.new(p.X, y, p.Z) * CFrame.Angles(0, yaw, 0)
-	root.AssemblyLinearVelocity = Vector3.zero
-	cam.CameraType = Enum.CameraType.Scriptable
-	cam.CFrame = CFrame.lookAt(
-		Vector3.new(p.X, y + CFG.DEPTH + CFG.CAM_UP, p.Z),
-		Vector3.new(p.X, y, p.Z)
-	)
+local function updateESP()
+    local camera = Workspace.CurrentCamera
+    if not camera then return end
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local e = espStore[player]
+            if not e then
+                createESP(player)
+                e = espStore[player]
+            end
+
+            if not ENABLED then
+                if e.box then e.box.Visible = false end
+                if e.outline then e.outline.Visible = false end
+                if e.label then e.label.Visible = false end
+                continue
+            end
+
+            local char, hrp, humanoid = getCharacter(player)
+            if not char then
+                if e.box then e.box.Visible = false end
+                if e.outline then e.outline.Visible = false end
+                if e.label then e.label.Visible = false end
+                continue
+            end
+
+            local killer = isKiller(player)
+            e.isKiller = killer
+
+            local topLeft, bottomRight = getBoxFromCharacter(camera, char, hrp)
+            if not topLeft then
+                if e.box then e.box.Visible = false end
+                if e.outline then e.outline.Visible = false end
+                if e.label then e.label.Visible = false end
+                continue
+            end
+
+            local color = killer and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(50, 180, 255)
+
+            -- outline (hitam di belakang, lebih tebal)
+            e.outline.Position = topLeft - Vector2.new(2, 2)
+            e.outline.Size = (bottomRight - topLeft) + Vector2.new(4, 4)
+            e.outline.Color = Color3.fromRGB(0, 0, 0)
+            e.outline.Visible = true
+
+            -- box utama
+            e.box.Position = topLeft
+            e.box.Size = bottomRight - topLeft
+            e.box.Color = color
+            e.box.Visible = true
+
+            -- label di bawah box
+            e.label.Text = killer and "killer" or "survivor"
+            e.label.Color = color
+            e.label.Position = Vector2.new(topLeft.X + (bottomRight.X - topLeft.X) / 2, bottomRight.Y + 6)
+            e.label.Visible = true
+        end
+    end
+
+    -- cleanup player yang udah keluar
+    for player, e in pairs(espStore) do
+        if not player.Parent or not Players:FindFirstChild(player.Name) then
+            destroyESP(player)
+        end
+    end
+end
+
+-- toggle hotkey
+pcall(function()
+    if syn and syn.bind then
+        syn.bind(0x2D, function() -- INSERT
+            ENABLED = not ENABLED
+        end)
+    elseif isrbxactive and keybind then
+        -- fallback umum mobile executor
+        keybind("Insert", function()
+            ENABLED = not ENABLED
+        end)
+    end
 end)
 
-RunService.RenderStepped:Connect(function(dt)
-	if not (flyOn and root and hum and flyLV and hum.Health > 0) then return end
-	local cf = cam.CFrame
-	local look, right = cf.LookVector, cf.RightVector
-	local dir = Vector3.zero
-	if UIS:IsKeyDown(Enum.KeyCode.W) then dir = dir + look end
-	if UIS:IsKeyDown(Enum.KeyCode.S) then dir = dir - look end
-	if UIS:IsKeyDown(Enum.KeyCode.D) then dir = dir + right end
-	if UIS:IsKeyDown(Enum.KeyCode.A) then dir = dir - right end
-	if UIS:IsKeyDown(Enum.KeyCode.Space) then dir = dir + Vector3.yAxis end
-	if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then dir = dir - Vector3.yAxis end
-	if dir.Magnitude > 0 then dir = dir.Unit end
-	local target = dir * CFG.FLY_SPEED
-	local a = 1 - math.exp(-CFG.FLY_ACCEL * dt)
-	flyVel = flyVel:Lerp(target, a)
-	flyLV.VectorVelocity = flyVel
-end)
+RunService.RenderStepped:Connect(updateESP)
 
-local function applyOutlineToggle()
-	outlineOn = not outlineOn
-	applyOutline()
-end
-
-UIS.InputBegan:Connect(function(i, gp)
-	if gp then return end
-	if i.KeyCode == CFG.KEY_UNDER then
-		setUnder(not underOn)
-	elseif i.KeyCode == CFG.KEY_OUTLINE then
-		applyOutlineToggle()
-	elseif i.KeyCode == CFG.KEY_FLY then
-		if flyOn then stopFly() else startFly() end
-	end
-	refresh()
-end)
-
-local function onChar(c)
-	if flyOn then
-		flyOn = false
-		flyLV, flyAtt = nil, nil
-	end
-	flyVel = Vector3.zero
-	char = c
-	hum = c:WaitForChild("Humanoid")
-	root = c:WaitForChild("HumanoidRootPart")
-	origCollide = {}
-	makeHighlight()
-	if underOn then setCollide(true) end
-	refresh()
-end
-
-lp.CharacterAdded:Connect(onChar)
-if lp.Character then onChar(lp.Character) end
-
--- ============ GUI ============
-local guiParent = (gethui and gethui()) or CoreGui
-do
-	local old = guiParent:FindFirstChild("RizzGUI")
-	if old then old:Destroy() end
-end
-
-local sg = Instance.new("ScreenGui")
-sg.Name = "RizzGUI"
-sg.ResetOnSpawn = false
-sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-sg.Parent = guiParent
-
-local FULL_H, OPEN_H = 140, 30
-
-local frame = Instance.new("Frame")
-frame.Size = UDim2.fromOffset(190, FULL_H)
-frame.Position = UDim2.fromOffset(40, 200)
-frame.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
-frame.BorderSizePixel = 0
-frame.Parent = sg
-Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, 0, 0, 30)
-title.BackgroundTransparency = 1
-title.Text = "rizz"
-title.TextColor3 = Color3.fromRGB(0, 255, 140)
-title.Font = Enum.Font.GothamBold
-title.TextSize = 14
-title.Parent = frame
-
-local body = Instance.new("Frame")
-body.Size = UDim2.new(1, 0, 1, -30)
-body.Position = UDim2.fromOffset(0, 30)
-body.BackgroundTransparency = 1
-body.Parent = frame
-
-local list = Instance.new("UIListLayout")
-list.Padding = UDim.new(0, 6)
-list.HorizontalAlignment = Enum.HorizontalAlignment.Center
-list.SortOrder = Enum.SortOrder.LayoutOrder
-list.Parent = body
-
--- tombol buka/tutup panel. parent setelah title biar render di atas
-local toggle = Instance.new("TextButton")
-toggle.Size = UDim2.fromOffset(24, 24)
-toggle.Position = UDim2.new(1, -28, 0, 3)
-toggle.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
-toggle.BorderSizePixel = 0
-toggle.Text = "-"
-toggle.TextColor3 = Color3.fromRGB(230, 230, 230)
-toggle.Font = Enum.Font.GothamBold
-toggle.TextSize = 16
-toggle.Parent = frame
-Instance.new("UICorner", toggle).CornerRadius = UDim.new(0, 6)
-
-local open = true
-local function setOpen(v)
-	open = v
-	body.Visible = v
-	frame.Size = UDim2.fromOffset(190, v and FULL_H or OPEN_H)
-	toggle.Text = v and "-" or "+"
-end
-toggle.MouseButton1Click:Connect(function()
-	setOpen(not open)
-end)
-
-local function mkBtn(order, cb)
-	local b = Instance.new("TextButton")
-	b.Size = UDim2.new(1, -20, 0, 28)
-	b.LayoutOrder = order
-	b.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
-	b.BorderSizePixel = 0
-	b.TextColor3 = Color3.fromRGB(230, 230, 230)
-	b.Font = Enum.Font.Gotham
-	b.TextSize = 13
-	b.Text = ""
-	b.Parent = body
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-	b.MouseButton1Click:Connect(function()
-		cb()
-		refresh()
-	end)
-	return b
-end
-
-local bUnder = mkBtn(1, function() setUnder(not underOn) end)
-local bOutline = mkBtn(2, applyOutlineToggle)
-local bFly = mkBtn(3, function()
-	if flyOn then stopFly() else startFly() end
-end)
-
-refresh = function()
-	bUnder.Text = "underground [F6]  " .. (underOn and "ON" or "OFF")
-	bOutline.Text = "outline [F7]  " .. (outlineOn and "ON" or "OFF")
-	bFly.Text = "fly [F8]  " .. (flyOn and "ON" or "OFF")
-end
-refresh()
-
--- drag lewat judul
-local dragging, dragStart, startPos
-title.InputBegan:Connect(function(i)
-	if i.UserInputType == Enum.UserInputType.MouseButton1 then
-		dragging = true
-		dragStart = i.Position
-		startPos = frame.Position
-	end
-end)
-UIS.InputEnded:Connect(function(i)
-	if i.UserInputType == Enum.UserInputType.MouseButton1 then
-		dragging = false
-	end
-end)
-UIS.InputChanged:Connect(function(i)
-	if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
-		local d = i.Position - dragStart
-		frame.Position = UDim2.new(
-			startPos.X.Scale, startPos.X.Offset + d.X,
-			startPos.Y.Scale, startPos.Y.Offset + d.Y
-		)
-	end
-end)
-
--- RightShift sembunyiin / munculin gui
-UIS.InputBegan:Connect(function(i, gp)
-	if gp then return end
-	if i.KeyCode == Enum.KeyCode.RightShift then
-		sg.Enabled = not sg.Enabled
-	end
+-- cleanup otomatis pas script di-stop
+LocalPlayer.AncestryChanged:Connect(function()
+    for player in pairs(espStore) do
+        destroyESP(player)
+    end
 end)
