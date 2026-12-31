@@ -1,0 +1,197 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+
+local CONFIG = {
+	ToggleKey = Enum.KeyCode.RightShift,
+	StartEnabled = true,
+	UseDisplayName = false,
+	ShowDistance = true,
+	MaxDistance = 1000,        -- studs; di luar ini nama disembunyikan
+	TextSize = 14,
+	TextColor = Color3.fromRGB(255, 255, 255),
+	UseTeamColor = false,
+	HeightOffset = 2.5,        -- studs di atas Head
+	UpdateInterval = 0.2,      -- detik, untuk jarak dan visibilitas
+}
+
+local container = Instance.new("Folder")
+container.Name = "NameEspTags"
+container.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local controlGui = Instance.new("ScreenGui")
+controlGui.Name = "NameEspControl"
+controlGui.ResetOnSpawn = false
+controlGui.Parent = LocalPlayer.PlayerGui
+
+local toggleButton = Instance.new("TextButton")
+toggleButton.Size = UDim2.fromOffset(110, 32)
+toggleButton.Position = UDim2.new(0, 20, 0.5, 0)
+toggleButton.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleButton.Font = Enum.Font.GothamMedium
+toggleButton.TextSize = 14
+toggleButton.Parent = controlGui
+Instance.new("UICorner", toggleButton).CornerRadius = UDim.new(0, 6)
+
+type Tag = {
+	gui: BillboardGui,
+	label: TextLabel,
+	head: BasePart,
+	player: Player,
+}
+
+local tags: { [Player]: Tag } = {}
+local playerConnections: { [Player]: { RBXScriptConnection } } = {}
+local enabled = CONFIG.StartEnabled
+
+local function displayText(player: Player, distance: number?): string
+	local name = CONFIG.UseDisplayName and player.DisplayName or player.Name
+	if CONFIG.ShowDistance and distance then
+		return string.format("%s [%dm]", name, math.floor(distance + 0.5))
+	end
+	return name
+end
+
+local function removeTag(player: Player)
+	local tag = tags[player]
+	if tag then
+		tag.gui:Destroy()
+		tags[player] = nil
+	end
+end
+
+local function createTag(player: Player, head: BasePart)
+	removeTag(player)
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "NameTag_" .. player.UserId
+	gui.Adornee = head
+	gui.AlwaysOnTop = true
+	gui.Size = UDim2.fromOffset(220, 24)
+	gui.StudsOffset = Vector3.new(0, CONFIG.HeightOffset, 0)
+	gui.Enabled = enabled
+	gui.Parent = container
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = CONFIG.TextSize
+	label.TextColor3 = (CONFIG.UseTeamColor and player.Team) and player.TeamColor.Color or CONFIG.TextColor
+	label.TextStrokeTransparency = 0.4
+	label.Text = displayText(player, nil)
+	label.Parent = gui
+
+	tags[player] = { gui = gui, label = label, head = head, player = player }
+end
+
+local function trackPlayer(player: Player)
+	if player == LocalPlayer then
+		return
+	end
+
+	local connections = {}
+	playerConnections[player] = connections
+
+	local function onCharacter(character: Model)
+		removeTag(player)
+		local head = character:WaitForChild("Head", 10)
+		if head and head:IsA("BasePart") and character.Parent then
+			createTag(player, head)
+		end
+	end
+
+	table.insert(connections, player.CharacterAdded:Connect(onCharacter))
+	table.insert(connections, player.CharacterRemoving:Connect(function()
+		removeTag(player)
+	end))
+
+	if player.Character then
+		task.spawn(onCharacter, player.Character)
+	end
+end
+
+local function untrackPlayer(player: Player)
+	removeTag(player)
+	local connections = playerConnections[player]
+	if connections then
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		playerConnections[player] = nil
+	end
+end
+
+local function refreshButton()
+	toggleButton.Text = enabled and "Name ESP: ON" or "Name ESP: OFF"
+end
+
+local function setEnabled(value: boolean)
+	enabled = value
+	for _, tag in tags do
+		tag.gui.Enabled = value
+	end
+	refreshButton()
+end
+
+-- Update jarak dan sembunyikan tag di luar MaxDistance
+local elapsed = 0
+local updateConnection = RunService.Heartbeat:Connect(function(dt)
+	elapsed += dt
+	if elapsed < CONFIG.UpdateInterval then
+		return
+	end
+	elapsed = 0
+
+	if not enabled then
+		return
+	end
+
+	local myCharacter = LocalPlayer.Character
+	local myRoot = myCharacter and myCharacter:FindFirstChild("HumanoidRootPart")
+
+	for player, tag in tags do
+		if not tag.head.Parent then
+			removeTag(player)
+		else
+			local distance = myRoot and (tag.head.Position - myRoot.Position).Magnitude or nil
+			tag.gui.Enabled = distance == nil or distance <= CONFIG.MaxDistance
+			tag.label.Text = displayText(player, distance)
+			if CONFIG.UseTeamColor and player.Team then
+				tag.label.TextColor3 = player.TeamColor.Color
+			end
+		end
+	end
+end)
+
+toggleButton.MouseButton1Click:Connect(function()
+	setEnabled(not enabled)
+end)
+
+local inputConnection = UserInputService.InputBegan:Connect(function(input, processed)
+	if not processed and input.KeyCode == CONFIG.ToggleKey then
+		setEnabled(not enabled)
+	end
+end)
+
+local addedConnection = Players.PlayerAdded:Connect(trackPlayer)
+local removingConnection = Players.PlayerRemoving:Connect(untrackPlayer)
+
+for _, player in Players:GetPlayers() do
+	trackPlayer(player)
+end
+refreshButton()
+
+controlGui.Destroying:Connect(function()
+	updateConnection:Disconnect()
+	inputConnection:Disconnect()
+	addedConnection:Disconnect()
+	removingConnection:Disconnect()
+	for player in playerConnections do
+		untrackPlayer(player)
+	end
+	container:Destroy()
+end)
