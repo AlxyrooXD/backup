@@ -1,389 +1,360 @@
--- auto-execute ESP: generator shape wireframe tipis
--- skip part aura/dekor yang bikin ketutup, warna ungu, label Gen N | X%
+--[[
+  AdeleGenESP - progress generator ESP, Roblox executor (Drawing API)
+  STATUS: belum dijalankan, belum diuji di game.
+  Label dan bar digambar DI ATAS bounding box generator. Tidak ada outline/fill
+  di atas model, jadi aura Highlight bawaan game tidak tertutup.
+  BELUM DIKETAHUI: nama/tag generator dan sumber progres -> lihat CONFIG.
+]]
+
+if getgenv and getgenv().AdeleGenESP_Unload then
+    pcall(getgenv().AdeleGenESP_Unload)
+end
+
+if not Drawing or not Drawing.new then
+    warn("[AdeleGenESP] Drawing API tidak tersedia di executor ini.")
+    return
+end
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
+local CollectionService = game:GetService("CollectionService")
+
 local LocalPlayer = Players.LocalPlayer
 
-local ENABLED = true
+local CONFIG = {
+    -- UNKNOWN: pola nama Model/BasePart generator. Nama di foto: "Gen 3", "Gen 6", "Gen Mid Right".
+    -- "Gen Warehouse" mungkin nama lokasi, bukan generator. Cek dengan diagnostik.
+    NamePattern = "^Gen",
+    -- UNKNOWN: tag CollectionService untuk generator (kosongkan jika tidak dipakai).
+    Tags = {},
+    -- UNKNOWN: atribut pada generator yang menyimpan progres.
+    ProgressAttributes = { "Progress", "RepairProgress" },
+    -- UNKNOWN: nama NumberValue/IntValue (dicari sampai kedalaman mana pun) untuk progres.
+    ProgressValueNames = { "Progress", "RepairProgress" },
+    -- Ubah ke true jika nilai numerik ternyata 0..1 (bukan 0..100).
+    ProgressIsFraction = false,
+    -- Fallback: membaca teks persen yang sudah ditampilkan game, misalnya "Gen 3 | 8%".
+    -- Hanya berhasil jika label itu berada di dalam generator (Workspace).
+    UseTextFallback = true,
 
-local GENERATOR_NAME_PATTERN = "Generator"
-local WIRE_COLOR = Color3.fromRGB(190, 70, 255)
-local LABEL_COLOR = Color3.fromRGB(255, 190, 60)
-local LABEL_SIZE = 14
-local WIRE_THICKNESS = 1
+    MaxGenerators = 32,
+    MaxDistance = 600,         -- stud, nilai awal, belum dikalibrasi
+    ScanInterval = 2,          -- detik, pencarian ulang generator
+    ProgressInterval = 0.25,   -- detik, pembacaan progres
 
-local SKIP_PART_KEYWORDS = {
-    "aura", "glow", "light", "effect", "particle", "fx", "beam", "trail",
-    "decor", "outline", "highlight", "selection", "hitbox", "zone",
+    -- Perkiraan dari foto, belum diukur dari piksel.
+    PurpleColor = Color3.fromRGB(190, 70, 255),
+    YellowColor = Color3.fromRGB(255, 230, 50),
+    UnknownColor = Color3.fromRGB(200, 200, 200),
+    OutlineColor = Color3.fromRGB(0, 0, 0),
+
+    LabelGap = 10,     -- pixel dari puncak bounding box ke bar
+    BarWidth = 90,
+    BarHeight = 6,
+    TextSize = 14,
 }
 
-local function getDrawing(name)
-    if Drawing and Drawing.new then
-        return Drawing.new(name)
-    elseif syn and syn.drawing then
-        return syn.drawing.new(name)
+local entries = {}   -- [Instance] = { Drawings = {...}, Progress = number | nil }
+local running = true
+local warned = {}
+local SIGNS = { -1, 1 }
+
+local function warnOnce(key, err)
+    local msg = tostring(err)
+    if warned[key] ~= msg then
+        warned[key] = msg
+        warn("[AdeleGenESP] " .. key .. ": " .. msg)
     end
-    return nil
 end
 
-local genStore = {}
-local genProgressCache = {}
-local genNumber = {}
-local genLocationCache = {}
+local function newDrawings()
+    local text = Drawing.new("Text")
+    text.Size = CONFIG.TextSize
+    text.Center = true
+    text.Outline = true
+    text.OutlineColor = CONFIG.OutlineColor
+    text.Visible = false
 
-local function shouldSkipPart(part)
-    -- part kecil banget (kemungkinan dekor / marker)
-    local size = part.Size
-    if size.X < 0.6 and size.Y < 0.6 and size.Z < 0.6 then return true end
+    local barBack = Drawing.new("Square")
+    barBack.Filled = true
+    barBack.Color = CONFIG.PurpleColor
+    barBack.Visible = false
 
-    -- part yang transparan (aura/glow)
-    if part.Transparency > 0.5 then return true end
+    local barFill = Drawing.new("Square")
+    barFill.Filled = true
+    barFill.Color = CONFIG.YellowColor
+    barFill.Visible = false
 
-    -- part neon / forcefield / glass yang biasanya aura
-    local mat = part.Material
-    if mat == Enum.Material.Neon or mat == Enum.Material.ForceField or mat == Enum.Material.Glass then
+    return { Text = text, BarBack = barBack, BarFill = barFill }
+end
+
+local function hideDrawings(d)
+    d.Text.Visible = false
+    d.BarBack.Visible = false
+    d.BarFill.Visible = false
+end
+
+local function removeEntry(gen)
+    local e = entries[gen]
+    if not e then
+        return
+    end
+    e.Drawings.Text:Remove()
+    e.Drawings.BarBack:Remove()
+    e.Drawings.BarFill:Remove()
+    entries[gen] = nil
+end
+
+local function isCandidate(obj)
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then
+        return false
+    end
+    if CONFIG.NamePattern and string.find(obj.Name, CONFIG.NamePattern) then
         return true
     end
-
-    -- nama mengandung kata aura/effect/decor
-    local n = part.Name:lower()
-    for _, kw in ipairs(SKIP_PART_KEYWORDS) do
-        if n:find(kw) then return true end
+    for _, tag in ipairs(CONFIG.Tags) do
+        if CollectionService:HasTag(obj, tag) then
+            return true
+        end
     end
-
-    -- part yang flag CanCollide false + Anchored bisa jadi marker/aura
-    -- tapi jangan skip body utama generator (yang biasanya CanCollide true)
-    if part.CanCollide == false and part.Size.Magnitude < 2 then return true end
-
     return false
 end
 
-local function createGenESP(gen)
-    local lines = {}
-    local label = getDrawing("Text")
-    local tag = getDrawing("Text")
-    if not label then return end
-
-    label.Size = LABEL_SIZE
-    label.Center = true
-    label.Outline = true
-    label.OutlineColor = Color3.fromRGB(0, 0, 0)
-    label.Color = LABEL_COLOR
-    label.Visible = false
-
-    tag.Size = LABEL_SIZE
-    tag.Center = true
-    tag.Outline = true
-    tag.OutlineColor = Color3.fromRGB(0, 0, 0)
-    tag.Color = Color3.fromRGB(255, 220, 60)
-    tag.Visible = false
-
-    genStore[gen] = { lines = lines, label = label, tag = tag }
-end
-
-local function destroyGenESP(gen)
-    local e = genStore[gen]
-    if e then
-        for _, l in ipairs(e.lines) do
-            if l and l.Remove then l:Remove() end
+-- Mencegah generator bersarang dihitung dua kali.
+local function hasAcceptedAncestor(obj, accepted)
+    local p = obj.Parent
+    while p and p ~= Workspace do
+        if accepted[p] then
+            return true
         end
-        if e.label then e.label:Remove() end
-        if e.tag then e.tag:Remove() end
-        genStore[gen] = nil
-        genProgressCache[gen] = nil
-        genNumber[gen] = nil
-        genLocationCache[gen] = nil
+        p = p.Parent
     end
+    return false
 end
 
-local function worldToScreen(camera, vec3)
-    local screen = camera:WorldToViewportPoint(vec3)
-    return Vector2.new(screen.X, screen.Y), screen.Z > 0
-end
-
-local function getParts(gen)
-    local parts = {}
-    if gen:IsA("BasePart") then
-        if not shouldSkipPart(gen) then parts[1] = gen end
-    else
-        for _, d in ipairs(gen:GetDescendants()) do
-            if d:IsA("BasePart") and not shouldSkipPart(d) then
-                parts[#parts + 1] = d
-            end
-        end
-    end
-    return parts
-end
-
-local function getPartEdges(camera, part)
-    local cf, size = part.CFrame, part.Size
-    local hx, hy, hz = size.X / 2, size.Y / 2, size.Z / 2
-
-    local corners = {}
-    local visible = true
-    local idx = 0
-    for _, sx in ipairs({-1, 1}) do
-        for _, sy in ipairs({-1, 1}) do
-            for _, sz in ipairs({-1, 1}) do
-                idx = idx + 1
-                local world = cf:PointToWorldSpace(Vector3.new(sx * hx, sy * hy, sz * hz))
-                local sp, vis = worldToScreen(camera, world)
-                if not vis then visible = false end
-                corners[idx] = sp
-            end
-        end
-    end
-    if not visible then return nil end
-
-    local edges = {
-        {1, 2}, {1, 3}, {1, 5},
-        {2, 4}, {2, 6},
-        {3, 4}, {3, 7},
-        {4, 8},
-        {5, 6}, {5, 7},
-        {6, 8},
-        {7, 8},
-    }
-    local segs = {}
-    for _, pair in ipairs(edges) do
-        local a, b = corners[pair[1]], corners[pair[2]]
-        if a and b then
-            segs[#segs + 1] = {a, b}
-        end
-    end
-    return segs
-end
-
-local function firstNumericAttribute(inst, keys)
-    for _, k in ipairs(keys) do
-        local v = inst:GetAttribute(k)
-        if v ~= nil and type(v) == "number" then return v end
-    end
-    return nil
-end
-
-local function firstNumericChild(inst, names)
-    for _, n in ipairs(names) do
-        local c = inst:FindFirstChild(n)
-        if c and c:IsA("ValueBase") and type(c.Value) == "number" then
-            return c.Value
-        end
-    end
-    return nil
-end
-
-local function getGeneratorPercent(gen)
-    local attrKeys = {"Progress", "progress", "Percent", "percent", "Repair", "repair", "Fuel", "fuel"}
-    local childNames = {"Progress", "Percent", "Repair", "Fuel"}
-
-    local v = firstNumericAttribute(gen, attrKeys)
-    if v == nil then v = firstNumericChild(gen, childNames) end
-    if v == nil then
-        for _, d in ipairs(gen:GetDescendants()) do
-            local ln = d.Name:lower()
-            if ln:find("progress") or ln:find("percent") or ln:find("repair") then
-                if d:IsA("ValueBase") and type(d.Value) == "number" then
-                    v = d.Value
-                    break
-                elseif d:GetAttribute("Progress") then
-                    v = d:GetAttribute("Progress")
-                    break
-                end
-            end
-        end
-    end
-
-    if v == nil then
-        return genProgressCache[gen] or 0
-    end
-
-    if v <= 1 and v >= 0 then v = v * 100 end
-    return math.clamp(v, 0, 100)
-end
-
-local function getGenLocation(gen)
-    if genLocationCache[gen] then return genLocationCache[gen] end
-    local loc = gen:GetAttribute("Location") or gen:GetAttribute("Area") or gen:GetAttribute("Room")
-    if loc then
-        genLocationCache[gen] = tostring(loc)
-        return genLocationCache[gen]
-    end
-    local c = gen:FindFirstChild("Location") or gen:FindFirstChild("Area") or gen:FindFirstChild("Room")
-    if c and c:IsA("ValueBase") then
-        genLocationCache[gen] = tostring(c.Value)
-        return genLocationCache[gen]
-    end
-    return nil
-end
-
-local function getGenCenter(gen)
-    if gen:IsA("BasePart") then return gen.Position end
-    if gen:IsA("Model") then
-        local ok, cf = pcall(function() return gen:GetModelCFrame() end)
-        if ok and cf then return cf.Position end
-        local pp = gen.PrimaryPart
-        if pp then return pp.Position end
-        for _, d in ipairs(gen:GetDescendants()) do
-            if d:IsA("BasePart") then return d.Position end
-        end
-    end
-    return Vector3.new(0, 0, 0)
-end
-
-local function refreshGenNumbers(allGens)
-    local list = {}
-    for g in pairs(allGens) do list[#list + 1] = g end
-    table.sort(list, function(a, b)
-        local pa, pb = getGenCenter(a), getGenCenter(b)
-        local za, zb = math.floor(pa.Z + 0.5), math.floor(pb.Z + 0.5)
-        if za ~= zb then return za < zb end
-        return pa.X < pb.X
-    end)
-    for i, g in ipairs(list) do genNumber[g] = i end
-end
-
-local function collectGenerators()
-    local found = {}
+local function scan()
+    local accepted = {}
+    local count = 0
     for _, obj in ipairs(Workspace:GetDescendants()) do
-        if obj:IsA("BasePart") or obj:IsA("Model") then
-            if obj.Name:lower():find(GENERATOR_NAME_PATTERN:lower()) then
-                found[obj] = true
+        if count >= CONFIG.MaxGenerators then
+            break
+        end
+        if isCandidate(obj) and not hasAcceptedAncestor(obj, accepted) then
+            accepted[obj] = true
+            count = count + 1
+        end
+    end
+
+    for gen in pairs(entries) do
+        if not accepted[gen] or not gen:IsDescendantOf(Workspace) then
+            removeEntry(gen)
+        end
+    end
+    for gen in pairs(accepted) do
+        if not entries[gen] then
+            entries[gen] = { Drawings = newDrawings(), Progress = nil }
+        end
+    end
+end
+
+local function percentFromNumber(v)
+    if type(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge then
+        return nil
+    end
+    if CONFIG.ProgressIsFraction then
+        v = v * 100
+    end
+    if v < 0 or v > 100 then
+        return nil
+    end
+    return v
+end
+
+local function readProgress(gen)
+    for _, name in ipairs(CONFIG.ProgressAttributes) do
+        local p = percentFromNumber(gen:GetAttribute(name))
+        if p then
+            return p
+        end
+    end
+
+    for _, name in ipairs(CONFIG.ProgressValueNames) do
+        local v = gen:FindFirstChild(name, true)
+        if v and (v:IsA("NumberValue") or v:IsA("IntValue")) then
+            local p = percentFromNumber(v.Value)
+            if p then
+                return p
             end
         end
     end
-    return found
-end
 
-local function isBeingRepaired(gen)
-    local center = getGenCenter(gen)
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer then
-            local char = p.Character
-            if char then
-                local hrp = char:FindFirstChild("HumanoidRootPart")
-                if hrp and (hrp.Position - center).Magnitude < 8 then
-                    local attr = char:GetAttribute("Repairing") or char:GetAttribute("repairing")
-                    if attr == true then return true end
+    if CONFIG.UseTextFallback then
+        for _, d in ipairs(gen:GetDescendants()) do
+            if d:IsA("TextLabel") or d:IsA("TextButton") then
+                local n = string.match(d.Text, "(%d+%.?%d*)%%")
+                if n then
+                    local p = tonumber(n)
+                    if p and p >= 0 and p <= 100 then
+                        return p
+                    end
                 end
             end
         end
     end
-    return false
+
+    return nil
 end
 
-local function updateESP()
+local function refreshProgress()
+    for gen, e in pairs(entries) do
+        local ok, p = pcall(readProgress, gen)
+        e.Progress = ok and p or nil
+    end
+end
+
+-- Mengembalikan batas layar (minX, maxX, minY, maxY) dan posisi dunia.
+-- Nil jika ada sudut yang berada di belakang kamera.
+local function projectBounds(camera, gen)
+    local cf, size
+    if gen:IsA("Model") then
+        cf, size = gen:GetBoundingBox()
+    else
+        cf, size = gen.CFrame, gen.Size
+    end
+
+    local hx, hy, hz = size.X * 0.5, size.Y * 0.5, size.Z * 0.5
+    local minX, maxX = math.huge, -math.huge
+    local minY, maxY = math.huge, -math.huge
+
+    for _, sx in ipairs(SIGNS) do
+        for _, sy in ipairs(SIGNS) do
+            for _, sz in ipairs(SIGNS) do
+                local p = camera:WorldToViewportPoint(cf * Vector3.new(sx * hx, sy * hy, sz * hz))
+                if p.Z <= 0 then
+                    return nil
+                end
+                minX = math.min(minX, p.X)
+                maxX = math.max(maxX, p.X)
+                minY = math.min(minY, p.Y)
+                maxY = math.max(maxY, p.Y)
+            end
+        end
+    end
+
+    return minX, maxX, minY, maxY, cf.Position
+end
+
+local function renderEntry(gen, e, camera, myRoot)
+    local d = e.Drawings
+
+    if not camera or not gen:IsDescendantOf(Workspace) then
+        hideDrawings(d)
+        return
+    end
+
+    local minX, maxX, minY, maxY, worldPos = projectBounds(camera, gen)
+    if not minX then
+        hideDrawings(d)
+        return
+    end
+
+    if myRoot and (worldPos - myRoot.Position).Magnitude > CONFIG.MaxDistance then
+        hideDrawings(d)
+        return
+    end
+
+    local pct = e.Progress
+    local cx = (minX + maxX) * 0.5
+    local barY = minY - CONFIG.LabelGap - CONFIG.BarHeight
+    local barX = cx - CONFIG.BarWidth * 0.5
+
+    if pct then
+        d.BarBack.Position = Vector2.new(barX, barY)
+        d.BarBack.Size = Vector2.new(CONFIG.BarWidth, CONFIG.BarHeight)
+        d.BarBack.Visible = true
+
+        d.BarFill.Position = Vector2.new(barX, barY)
+        d.BarFill.Size = Vector2.new(CONFIG.BarWidth * pct / 100, CONFIG.BarHeight)
+        d.BarFill.Visible = pct > 0
+    else
+        d.BarBack.Visible = false
+        d.BarFill.Visible = false
+    end
+
+    local done = pct ~= nil and pct >= 100
+    local status
+    if done then
+        status = "DONE"
+    elseif pct then
+        status = string.format("%.0f%%", pct)
+    else
+        status = "?"
+    end
+
+    local color
+    if done then
+        color = CONFIG.PurpleColor
+    elseif pct then
+        color = CONFIG.YellowColor
+    else
+        color = CONFIG.UnknownColor
+    end
+
+    d.Text.Text = gen.Name .. " | " .. status
+    d.Text.Color = color
+    d.Text.Position = Vector2.new(cx, barY - CONFIG.TextSize - 4)
+    d.Text.Visible = true
+end
+
+local function renderAll()
     local camera = Workspace.CurrentCamera
-    if not camera then return end
+    local char = LocalPlayer.Character
+    local myRoot = char and char:FindFirstChild("HumanoidRootPart")
 
-    local gens = collectGenerators()
-    for gen in pairs(genStore) do
-        if not gens[gen] or not gen.Parent then
-            destroyGenESP(gen)
-        end
-    end
-    for gen in pairs(gens) do
-        if not genStore[gen] then createGenESP(gen) end
-    end
-    refreshGenNumbers(gens)
-
-    for gen, e in pairs(genStore) do
-        if not ENABLED then
-            for _, l in ipairs(e.lines) do l.Visible = false end
-            e.label.Visible = false
-            e.tag.Visible = false
-            continue
-        end
-
-        local parts = getParts(gen)
-        local allSegs = {}
-        local anyVisible = false
-
-        for _, part in ipairs(parts) do
-            local segs = getPartEdges(camera, part)
-            if segs then
-                anyVisible = true
-                for _, s in ipairs(segs) do
-                    allSegs[#allSegs + 1] = s
-                end
-            end
-        end
-
-        while #e.lines < #allSegs do
-            local l = getDrawing("Line")
-            if not l then break end
-            l.Thickness = WIRE_THICKNESS
-            l.Color = WIRE_COLOR
-            l.Transparency = 1
-            l.Visible = false
-            e.lines[#e.lines + 1] = l
-        end
-
-        for i, l in ipairs(e.lines) do
-            local seg = allSegs[i]
-            if seg then
-                l.From = seg[1]
-                l.To = seg[2]
-                l.Visible = true
-            else
-                l.Visible = false
-            end
-        end
-
-        if not anyVisible then
-            e.label.Visible = false
-            e.tag.Visible = false
-            continue
-        end
-
-        local loc = getGenLocation(gen)
-        local num = genNumber[gen] or 0
-        local percentVal = getGeneratorPercent(gen)
-        genProgressCache[gen] = percentVal
-        local percent = math.floor(percentVal + 0.5)
-
-        local labelText
-        if loc then
-            labelText = string.format("Gen %s | %d%%", loc, percent)
-        else
-            labelText = string.format("Gen %d | %d%%", num, percent)
-        end
-
-        local minY, midX, countX = math.huge, 0, 0
-        for _, seg in ipairs(allSegs) do
-            for _, pt in ipairs(seg) do
-                if pt.Y < minY then minY = pt.Y end
-                midX = midX + pt.X
-                countX = countX + 1
-            end
-        end
-        midX = countX > 0 and midX / countX or 0
-
-        e.label.Text = labelText
-        e.label.Position = Vector2.new(midX, minY - 22)
-        e.label.Visible = true
-
-        if isBeingRepaired(gen) then
-            e.tag.Text = "[REPAIRING]"
-            e.tag.Position = Vector2.new(midX, minY - 40)
-            e.tag.Visible = true
-        else
-            e.tag.Visible = false
+    for gen, e in pairs(entries) do
+        local ok, err = pcall(renderEntry, gen, e, camera, myRoot)
+        if not ok then
+            hideDrawings(e.Drawings)
+            warnOnce("render", err)
         end
     end
 end
 
-pcall(function()
-    if syn and syn.bind then
-        syn.bind(0x2D, function() ENABLED = not ENABLED end)
-    elseif keybind then
-        keybind("Insert", function() ENABLED = not ENABLED end)
+task.spawn(function()
+    while running do
+        local ok, err = pcall(scan)
+        if not ok then
+            warnOnce("scan", err)
+        end
+        task.wait(CONFIG.ScanInterval)
     end
 end)
 
-RunService.RenderStepped:Connect(updateESP)
-
-LocalPlayer.AncestryChanged:Connect(function()
-    for gen in pairs(genStore) do destroyGenESP(gen) end
+task.spawn(function()
+    while running do
+        local ok, err = pcall(refreshProgress)
+        if not ok then
+            warnOnce("progress", err)
+        end
+        task.wait(CONFIG.ProgressInterval)
+    end
 end)
+
+local renderConn = RunService.RenderStepped:Connect(function()
+    if running then
+        renderAll()
+    end
+end)
+
+local function unload()
+    running = false
+    renderConn:Disconnect()
+    for gen in pairs(entries) do
+        removeEntry(gen)
+    end
+end
+
+if getgenv then
+    getgenv().AdeleGenESP_Unload = unload
+end
