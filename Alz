@@ -1,5 +1,5 @@
--- auto-execute ESP: blue = survivor, red = killer
--- tempatin di folder Auto Execute executor lu (Delta/Codex/Hydrogen/KRNL mobile)
+-- auto-execute ESP: blue = survivor, red = killer, yellow = generator + progress label
+-- box only for players, generator gets its own box + "X/7" label
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -7,14 +7,14 @@ local Workspace = game:GetService("Workspace")
 local LocalPlayer = Players.LocalPlayer
 
 local ENABLED = true
-local BOX_PADDING = 4
-local FONT_SIZE = 14
-local TEXT_FONT = "UI"
-
--- FILL: sesuaikan nama team/folder di game lu kalau beda
--- default tebak: killer = team "Killer", survivor = team "Survivor"
 local KILLER_TEAM_NAME = "Killer"
 local SURVIVOR_TEAM_NAME = "Survivor"
+
+-- FILL: sesuaikan folder/nama generator di game lu kalau beda
+-- default: cari semua BasePart di Workspace yang Name-nya mengandung "Generator"
+local GENERATOR_NAME_PATTERN = "Generator"
+local GENERATOR_COLOR = Color3.fromRGB(255, 220, 50)
+local GENERATOR_LABEL_SIZE = 14
 
 local function getDrawing(name)
     if Drawing and Drawing.new then
@@ -25,12 +25,12 @@ local function getDrawing(name)
     return nil
 end
 
-local espStore = {} -- [player] = {box, outline, label, healthBar}
+local espStore = {}
+local genStore = {}
 
 local function createESP(player)
     local box = getDrawing("Square")
     local outline = getDrawing("Square")
-    local label = getDrawing("Text")
     if not box then return end
 
     box.Thickness = 2
@@ -44,18 +44,7 @@ local function createESP(player)
     outline.Transparency = 1
     outline.Visible = false
 
-    label.Size = FONT_SIZE
-    label.Center = true
-    label.Outline = true
-    label.OutlineColor = Color3.fromRGB(0, 0, 0)
-    label.Visible = false
-
-    espStore[player] = {
-        box = box,
-        outline = outline,
-        label = label,
-        isKiller = false,
-    }
+    espStore[player] = { box = box, outline = outline }
 end
 
 local function destroyESP(player)
@@ -63,8 +52,45 @@ local function destroyESP(player)
     if e then
         if e.box then e.box:Remove() end
         if e.outline then e.outline:Remove() end
-        if e.label then e.label:Remove() end
         espStore[player] = nil
+    end
+end
+
+local function createGenESP(gen)
+    local box = getDrawing("Square")
+    local outline = getDrawing("Square")
+    local label = getDrawing("Text")
+    if not box then return end
+
+    box.Thickness = 2
+    box.Filled = false
+    box.Transparency = 1
+    box.Color = GENERATOR_COLOR
+    box.Visible = false
+
+    outline.Thickness = 4
+    outline.Filled = false
+    outline.Color = Color3.fromRGB(0, 0, 0)
+    outline.Transparency = 1
+    outline.Visible = false
+
+    label.Size = GENERATOR_LABEL_SIZE
+    label.Center = true
+    label.Outline = true
+    label.OutlineColor = Color3.fromRGB(0, 0, 0)
+    label.Color = GENERATOR_COLOR
+    label.Visible = false
+
+    genStore[gen] = { box = box, outline = outline, label = label }
+end
+
+local function destroyGenESP(gen)
+    local e = genStore[gen]
+    if e then
+        if e.box then e.box:Remove() end
+        if e.outline then e.outline:Remove() end
+        if e.label then e.label:Remove() end
+        genStore[gen] = nil
     end
 end
 
@@ -81,7 +107,6 @@ local function isKiller(player)
     if not player or not player.Parent then return false end
     local team = player.Team
     if team and team.Name == KILLER_TEAM_NAME then return true end
-    -- fallback: cek attribute / teamcolor kalau team belum di-assign
     local char = player.Character
     if char then
         local attr = char:GetAttribute("Role") or char:GetAttribute("Team")
@@ -116,10 +141,68 @@ local function getBoxFromCharacter(camera, char, hrp)
     return topLeft, bottomRight
 end
 
+-- ambil progres generator dari attribute / value yang umum di game
+local function getGeneratorProgress(gen)
+    -- urutan cek: attribute "Progress"/"Level"/"Count", child Value, lalu nama
+    local progress = gen:GetAttribute("Progress") or gen:GetAttribute("progress")
+    if progress then return tonumber(progress) end
+
+    local count = gen:GetAttribute("Count") or gen:GetAttribute("count") or gen:GetAttribute("Level")
+    if count then return tonumber(count) end
+
+    local val = gen:FindFirstChild("Progress") or gen:FindFirstChild("Count") or gen:FindFirstChild("Level")
+    if val and val:IsA("ValueBase") then return tonumber(val.Value) end
+
+    return nil -- FILL: kalau nggak ketemu, cek struktur anak generator di game lu
+end
+
+local function getGeneratorMax(gen)
+    local max = gen:GetAttribute("Max") or gen:GetAttribute("max")
+    if max then return tonumber(max) end
+    local val = gen:FindFirstChild("Max") or gen:FindFirstChild("Required")
+    if val and val:IsA("ValueBase") then return tonumber(val.Value) end
+    return 7 -- default asumsi 7
+end
+
+local function getGeneratorBox(camera, gen)
+    local part = gen
+    if not part:IsA("BasePart") then
+        part = gen:FindFirstChildWhichIsA("BasePart")
+    end
+    if not part then return nil end
+
+    local top, topVisible = worldToScreen(camera, part.Position + Vector3.new(0, part.Size.Y / 2, 0))
+    local bottom, bottomVisible = worldToScreen(camera, part.Position - Vector3.new(0, part.Size.Y / 2, 0))
+    if not topVisible or not bottomVisible then return nil end
+
+    local height = math.abs(bottom.Y - top.Y)
+    if height < 5 then return nil end
+
+    local width = math.max(height * 0.55, 24)
+    local centerX = (top.X + bottom.X) / 2
+    local topLeft = Vector2.new(centerX - width / 2, top.Y)
+    local bottomRight = Vector2.new(centerX + width / 2, bottom.Y)
+
+    return topLeft, bottomRight
+end
+
+local function collectGenerators()
+    local found = {}
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("BasePart") or obj:IsA("Model") then
+            if obj.Name:lower():find(GENERATOR_NAME_PATTERN:lower()) then
+                found[obj] = true
+            end
+        end
+    end
+    return found
+end
+
 local function updateESP()
     local camera = Workspace.CurrentCamera
     if not camera then return end
 
+    -- players
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer then
             local e = espStore[player]
@@ -131,67 +214,100 @@ local function updateESP()
             if not ENABLED then
                 if e.box then e.box.Visible = false end
                 if e.outline then e.outline.Visible = false end
-                if e.label then e.label.Visible = false end
                 continue
             end
 
-            local char, hrp, humanoid = getCharacter(player)
+            local char, hrp = getCharacter(player)
             if not char then
                 if e.box then e.box.Visible = false end
                 if e.outline then e.outline.Visible = false end
-                if e.label then e.label.Visible = false end
                 continue
             end
 
             local killer = isKiller(player)
-            e.isKiller = killer
-
             local topLeft, bottomRight = getBoxFromCharacter(camera, char, hrp)
             if not topLeft then
                 if e.box then e.box.Visible = false end
                 if e.outline then e.outline.Visible = false end
-                if e.label then e.label.Visible = false end
                 continue
             end
 
             local color = killer and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(50, 180, 255)
 
-            -- outline (hitam di belakang, lebih tebal)
             e.outline.Position = topLeft - Vector2.new(2, 2)
             e.outline.Size = (bottomRight - topLeft) + Vector2.new(4, 4)
-            e.outline.Color = Color3.fromRGB(0, 0, 0)
             e.outline.Visible = true
 
-            -- box utama
             e.box.Position = topLeft
             e.box.Size = bottomRight - topLeft
             e.box.Color = color
             e.box.Visible = true
-
-            -- label di bawah box
-            e.label.Text = killer and "killer" or "survivor"
-            e.label.Color = color
-            e.label.Position = Vector2.new(topLeft.X + (bottomRight.X - topLeft.X) / 2, bottomRight.Y + 6)
-            e.label.Visible = true
         end
     end
 
-    -- cleanup player yang udah keluar
     for player, e in pairs(espStore) do
         if not player.Parent or not Players:FindFirstChild(player.Name) then
             destroyESP(player)
         end
     end
+
+    -- generators
+    local gens = collectGenerators()
+    for gen in pairs(genStore) do
+        if not gens[gen] or not gen.Parent then
+            destroyGenESP(gen)
+        end
+    end
+    for gen in pairs(gens) do
+        if not genStore[gen] then
+            createGenESP(gen)
+        end
+    end
+
+    for gen, e in pairs(genStore) do
+        if not ENABLED then
+            if e.box then e.box.Visible = false end
+            if e.outline then e.outline.Visible = false end
+            if e.label then e.label.Visible = false end
+            continue
+        end
+
+        local topLeft, bottomRight = getGeneratorBox(camera, gen)
+        if not topLeft then
+            if e.box then e.box.Visible = false end
+            if e.outline then e.outline.Visible = false end
+            if e.label then e.label.Visible = false end
+            continue
+        end
+
+        local prog = getGeneratorProgress(gen)
+        local max = getGeneratorMax(gen)
+        local labelText = "?"
+        if prog then
+            labelText = string.format("%d/%d", math.floor(prog + 0.5), max)
+        end
+
+        e.outline.Position = topLeft - Vector2.new(2, 2)
+        e.outline.Size = (bottomRight - topLeft) + Vector2.new(4, 4)
+        e.outline.Visible = true
+
+        e.box.Position = topLeft
+        e.box.Size = bottomRight - topLeft
+        e.box.Color = GENERATOR_COLOR
+        e.box.Visible = true
+
+        e.label.Text = labelText
+        e.label.Position = Vector2.new(topLeft.X + (bottomRight.X - topLeft.X) / 2, topLeft.Y - 18)
+        e.label.Visible = true
+    end
 end
 
--- toggle hotkey
 pcall(function()
     if syn and syn.bind then
-        syn.bind(0x2D, function() -- INSERT
+        syn.bind(0x2D, function()
             ENABLED = not ENABLED
         end)
-    elseif isrbxactive and keybind then
-        -- fallback umum mobile executor
+    elseif keybind then
         keybind("Insert", function()
             ENABLED = not ENABLED
         end)
@@ -200,9 +316,11 @@ end)
 
 RunService.RenderStepped:Connect(updateESP)
 
--- cleanup otomatis pas script di-stop
 LocalPlayer.AncestryChanged:Connect(function()
     for player in pairs(espStore) do
         destroyESP(player)
+    end
+    for gen in pairs(genStore) do
+        destroyGenESP(gen)
     end
 end)
